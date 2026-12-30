@@ -1,0 +1,144 @@
+Connected analytics needs two GitHub integrations: an **OAuth App** for dashboard sign-in and a **GitHub App** for read-only repository access and traffic. They serve different jobs and use separate credentials.
+
+## Why a GitHub App (and not a token field)
+
+GitHub's repository traffic endpoints require administrative access to the repository. There is no public API that returns views or clones for an arbitrary username, and asking developers to paste personal access tokens into a URL or README would be unsafe.
+
+A GitHub App solves this with scoped, revocable, read-only access:
+
+- The owner chooses **selected repositories** (or all repositories) at install time.
+- Permissions are fixed by the App: read-only Administration and Metadata.
+- Installation access tokens are minted on demand, expire within an hour, and live only in server memory.
+- Uninstalling the App or disconnecting in RepoPulse revokes access and removes stored history.
+
+## Required permissions
+
+| Permission | Access | Why it is needed |
+| --- | --- | --- |
+| **Administration** | Read-only | GitHub requires this permission for `/repos/{owner}/{repo}/traffic/*` endpoints (views, clones, referrers, popular paths) |
+| **Metadata** | Read-only | Mandatory for every GitHub App; basic repository metadata |
+
+No other permissions are requested. RepoPulse does not ask for `Contents`, `Issues`, `Pull requests`, `Actions`, or any write permission. It cannot read your code, modify files, push commits or delete repositories.
+
+<Callout type="warning" title="Administration: Read is GitHub's requirement">
+The name sounds broader than what the traffic endpoints return, but GitHub's permission model ties traffic metrics to repository administration. RepoPulse only calls read endpoints. This is explained to users before installation and repeated in the permission preview on the landing page.
+</Callout>
+
+## 1. Create the GitHub App
+
+1. Open **Settings → Developer settings → GitHub Apps → New GitHub App** (personal account) or the equivalent organization settings page.
+2. Set **GitHub App name** to something like `RepoPulse Analytics`.
+3. Set **Homepage URL** to your deployment URL, e.g. `https://your-domain.example`.
+4. Under **Identifying and authorizing users**:
+   - Set **Callback URL** to `https://your-domain.example/api/auth/callback/github` only if you intend to use this same App for OAuth sign-in. The recommended setup uses a separate OAuth App for sign-in (see step 2), so the GitHub App's callback URL can be left blank or point to your homepage.
+   - Leave **Request user authorization (OAuth) during installation** unchecked if you use the separate OAuth App described below. RepoPulse identifies the installing user from the signed-in dashboard session in the setup callback.
+5. Under **Post installation**:
+   - Set **Setup URL** to `https://your-domain.example/api/github/setup`.
+   - Check **Redirect on update** so repository selection changes are re-discovered.
+6. Under **Webhook**:
+   - Set **Webhook URL** to `https://your-domain.example/api/webhooks/github`.
+   - Generate a strong **Webhook secret** and store it as `GITHUB_WEBHOOK_SECRET`.
+   - Subscribe to at least **Installation** and **Installation repositories** events (the route ignores others safely).
+7. Under **Permissions → Repository permissions**:
+   - **Administration**: `Read-only`.
+   - **Metadata**: `Read-only` (selected automatically).
+   - Leave everything else as **No access**.
+8. Under **Where can this GitHub App be installed?**, choose **Only on this account** for a personal deployment or **Any account** for a public service.
+9. Create the App, then:
+   - Copy the **App ID** to `GITHUB_APP_ID`.
+   - Copy the **Client ID** (not the App ID) if GitHub asks for your App's slug; the install URL uses the App **slug** from the App's public URL:
+     `https://github.com/settings/apps/<slug>` → set `GITHUB_APP_SLUG=<slug>`.
+   - Generate a **private key** and download the `.pem` file. Put its contents (including `-----BEGIN RSA PRIVATE KEY-----` and `-----END RSA PRIVATE KEY-----`) into `GITHUB_APP_PRIVATE_KEY`. For single-line environment variables, literal `\n` sequences are converted back to newlines at runtime.
+
+## 2. Create the OAuth App for sign-in
+
+Auth.js uses a standard GitHub OAuth App for dashboard sessions.
+
+1. Go to **Settings → Developer settings → OAuth Apps → New OAuth App**.
+2. **Homepage URL**: `https://your-domain.example`.
+3. **Authorization callback URL**: `https://your-domain.example/api/auth/callback/github`.
+4. Register the application and set:
+   - `GITHUB_CLIENT_ID`
+   - `GITHUB_CLIENT_SECRET`
+
+The OAuth App requests the `read:user user:email` scopes. Its access token is kept only inside the encrypted Auth.js JWT cookie and is used once during the App setup callback to verify that the signed-in user can access the installation. It is never exposed to clients or stored in the database.
+
+<Callout type="tip" title="Local development URLs">
+For local development use `http://localhost:3000` as the base URL and `http://localhost:3000/api/auth/callback/github` as the OAuth callback. GitHub App setup and webhook URLs require a public HTTPS endpoint; use a tunnel such as `cloudflared` or `ngrok` when testing installation callbacks locally.
+</Callout>
+
+## 3. Configure environment variables
+
+```env
+GITHUB_APP_ID=123456
+GITHUB_APP_SLUG=repopulse-analytics
+GITHUB_APP_PRIVATE_KEY="-----BEGIN RSA PRIVATE KEY-----\n…\n-----END RSA PRIVATE KEY-----\n"
+GITHUB_WEBHOOK_SECRET=replace-with-a-long-random-string
+GITHUB_CLIENT_ID=Iv1…
+GITHUB_CLIENT_SECRET=…
+AUTH_SECRET=generate-with-openssl-rand-base64-32
+NEXT_PUBLIC_APP_URL=https://your-domain.example
+```
+
+Restart the server after changing environment variables. `GET /api/health` reports whether the GitHub App and auth providers are configured (without revealing values).
+
+## 4. Install and link the App
+
+<Step n={1} title="Sign in to the dashboard">
+Visit `/signin` and authorize with GitHub. RepoPulse creates or updates your `User` record keyed by your immutable GitHub numeric ID.
+</Step>
+
+<Step n={2} title="Install the GitHub App">
+Click **Connect with GitHub** (available on the landing page and in the dashboard when the App is configured) or install from the App's public install page and select repositories. GitHub redirects to `/api/github/setup?installation_id=…&setup_action=install`.
+</Step>
+
+<Step n={3} title="Ownership is verified">
+The setup route:
+- checks that you are signed in and that your user exists;
+- reads your GitHub OAuth token from the encrypted session token;
+- calls `GET /user/installations/{installation_id}/repositories` with **your** token to prove you can access the installation;
+- fetches installation details with the App's own JWT;
+- refuses to link an installation that already belongs to another RepoPulse user;
+- stores the installation and discovers its repositories.
+</Step>
+
+<Step n={4} title="Run the first sync">
+Repository discovery does not fetch traffic. Trigger a sync with **Sync now** in the dashboard, `POST /api/installations/:id/sync`, `POST /api/cron/sync` with the cron secret, or `npm run sync` locally / in GitHub Actions.
+</Step>
+
+## Setup callback responses
+
+The setup callback redirects to the dashboard with an `installError` code when linking fails:
+
+| Code | Meaning |
+| --- | --- |
+| `invalid_request` | Missing or malformed `installation_id` |
+| `not_configured` | Database or GitHub App environment variables are missing |
+| `reauth_required` | The session has no GitHub OAuth token (sign out and in again) |
+| `verification_failed` | GitHub confirmed the signed-in user cannot access this installation |
+| `already_linked` | The installation is already managed by another account |
+| `github_unavailable` | GitHub API was unreachable while loading installation details |
+
+## Webhooks
+
+The webhook endpoint processes events defensively:
+
+- Missing `GITHUB_WEBHOOK_SECRET` returns `503`; nothing is processed unverified.
+- Invalid or missing `X-Hub-Signature-256` returns `401`.
+- The signature is computed over the raw request body before JSON parsing, with a constant-time comparison.
+- Payloads over 2 MB are rejected.
+- `installation.deleted` removes the local installation and all cascaded repository history.
+- `installation.suspend` pauses syncs for that installation; `unsuspend` clears it.
+- Repository additions create minimal rows; full metadata and traffic arrive on the next sync.
+
+## Installation tokens and App JWTs
+
+- App JWTs are RS256-signed with the App private key, use `iss = GITHUB_APP_ID`, and expire after 9 minutes (`iat` is backdated 60 seconds for clock skew).
+- Installation tokens are requested only when needed, cached in memory until 60 seconds before GitHub's `expires_at`, and coalesced so concurrent sync workers share one mint request.
+- Tokens and private keys are never written to logs, URLs, snapshots or API responses.
+
+## Revoking access
+
+- **Disconnect in RepoPulse** (`DELETE /api/installations/:id`): calls GitHub's `DELETE /app/installations/{installation_id}` (best effort) and then deletes the installation locally, cascading repositories, traffic history and snapshots.
+- **Uninstall on GitHub**: the `installation.deleted` webhook removes local data immediately. If the webhook is misconfigured, use Disconnect in RepoPulse to clean up.
+- **Delete account**: uninstalls every linked installation (best effort) and deletes the user, installations, repositories, analytics, presets and audit events.

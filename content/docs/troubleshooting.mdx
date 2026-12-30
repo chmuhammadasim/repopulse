@@ -1,0 +1,109 @@
+## Cards show "GitHub rate limit reached"
+
+Unauthenticated GitHub API requests are limited to 60 per hour per IP address. RepoPulse caches public profile responses for 10 minutes, and concurrent requests for the same username share one upstream call, but a busy instance without a token can still hit the limit.
+
+Fixes:
+
+- Set `GITHUB_TOKEN` to a personal access token with no scopes for public data (5,000 requests/hour), or use a fine-grained token with read-only public access.
+- Set Upstash Redis credentials so caches and rate limits are shared across instances.
+- Wait for the reset window shown by GitHub (usually under an hour). The card renders a friendly notice instead of an error image.
+
+## A README card does not update after I changed parameters or synced
+
+GitHub fetches README images through its Camo proxy, which caches images on its own schedule and may not honor all `Cache-Control` directives. Options:
+
+- Add or change a harmless parameter (for example `&v=2`) to create a new image URL.
+- Open the direct SVG URL in a browser or use the generator preview to confirm the API output.
+- Wait for Camo's cache to expire.
+
+Sync updates the snapshot immediately; the generator's refresh button bypasses browser cache with a cache-busting query parameter that the API ignores.
+
+## "Traffic analytics not connected" on every connected card
+
+This notice is returned when no opted-in public snapshot exists for the `username` used in the URL. Check, in order:
+
+1. **Is the App installed and linked?** Open `/dashboard/settings`; the installation should be listed and not suspended.
+2. **Has a sync completed?** Check the overview's sync health. A repository with no `lastSyncedAt` has never been synced.
+3. **Is the repository public and opted in?** Open the repository detail page and enable **Public analytics**. Connected repositories are private by default.
+4. **Does `username` match the repository owner?** Public cards look up snapshots by the repository owner login (case-insensitive), not by the RepoPulse account's login. For organization repositories use the organization login, for example `username=my-org`.
+5. **Was the repository private?** Private repositories are never published. A repo card for a missing, private or non-opted-in repository returns a generic `404` notice.
+6. **Is `DATABASE_URL` correct in the running deployment?** If the database is unreachable, public analytics degrades to “not connected”.
+
+## Sync fails with 403 or 404 on traffic endpoints
+
+- Confirm the GitHub App has **Administration: Read-only** and **Metadata: Read-only** under repository permissions. Without Administration read, `traffic/*` endpoints return `403`.
+- Confirm the repository is included in the installation's selected repositories. If it was added later, update the installation on GitHub; the `installation_repositories` webhook or the next sync discovers it.
+- A `404` for a repository can mean it was deleted, transferred, or removed from the installation.
+- If the repository selection was changed on GitHub without the setup callback, run a sync or re-open the setup URL so discovery refreshes.
+
+## Sync job returns 409 "A sync job is already running"
+
+Only one global sync (`sync:all`) can run at a time. A second scheduler invocation receives `409` (or exit code `2` in the CLI). This is intentional overlap protection.
+
+- Wait for the running job to finish (check `/dashboard` sync health).
+- Stale `RUNNING` jobs older than 30 minutes are marked failed and their lock is released automatically on the next run.
+- Manual installation syncs use a per-installation lock (`installation:<id>`), so they do not conflict with other installations.
+
+## Setup callback redirects with an `installError`
+
+| Code | Fix |
+| --- | --- |
+| `not_configured` | Set `DATABASE_URL` and `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_PRIVATE_KEY` |
+| `reauth_required` | Sign out and sign in again so the encrypted session contains a fresh GitHub OAuth token |
+| `verification_failed` | Install the App while signed in as a GitHub user who can administer it; organization members need sufficient access |
+| `already_linked` | The installation is linked to another RepoPulse account. Disconnect it there first, or uninstall and reinstall |
+| `invalid_request` | GitHub did not send a valid `installation_id`; start from the App's install page or **Connect with GitHub** |
+| `github_unavailable` | GitHub's API could not be reached; try again shortly |
+
+Make sure the GitHub App's **Setup URL** is exactly `https://your-domain/api/github/setup` and **Redirect on update** is enabled.
+
+## Sign-in redirects back to `/signin` or fails with a configuration error
+
+- `AUTH_SECRET`, `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` must be set. `GET /api/health` reports `auth: "configured"` only when all three exist.
+- The OAuth App callback URL must match the deployment origin exactly: `https://your-domain/api/auth/callback/github`. `http` vs `https` and `www` vs apex matter.
+- Behind a reverse proxy, ensure `X-Forwarded-Host` and `X-Forwarded-Proto` are forwarded. `trustHost` is enabled in the Auth.js config. On non-Vercel hosts you may also set `AUTH_URL` to the public origin.
+- Check for stale cookies from another local project on `localhost`; clear cookies for the origin and retry.
+
+## Dashboard shows "Connected mode isn't set up yet"
+
+`/dashboard` renders this panel when `DATABASE_URL`, `AUTH_SECRET`, `GITHUB_CLIENT_ID` or `GITHUB_CLIENT_SECRET` is missing, or when the database cannot be reached. Public cards and the generator do not need these variables. Verify values with `GET /api/health` and apply migrations with `npm run db:deploy`.
+
+## Webhook deliveries fail
+
+- `401` — signature mismatch. Check `GITHUB_WEBHOOK_SECRET` matches the App's webhook secret exactly and that proxies are not rewriting the request body before verification.
+- `503` — `GITHUB_WEBHOOK_SECRET` or `DATABASE_URL` is missing on the server.
+- `500` — database error while processing. GitHub retries; inspect server logs (only error names are logged).
+- Confirm the webhook URL is `https://your-domain/api/webhooks/github` and content type is `application/json`.
+
+## `prisma migrate deploy` fails or tables are missing
+
+- Ensure `DATABASE_URL` is exported in the shell running the command (`.env.local` is not read automatically by Prisma CLI unless your environment loads it).
+- Hosted databases may require `?sslmode=require` and a pooled vs direct URL distinction. Migrations usually need the direct (non-pooled) connection string.
+- Check that the initial migration exists at `prisma/migrations/20261230000000_init/migration.sql`.
+- For quick local iteration `npm run db:push` can sync the schema without migration history; use `db:deploy` in production.
+
+## `npm run build` or tests fail without environment variables
+
+`npm run build` only needs `DATABASE_URL` syntactically for `prisma generate` in some Prisma versions; it does not connect to the database. Auth.js uses a development/build-only secret fallback so builds work without `AUTH_SECRET`; production runtime still requires a real secret. Tests mock GitHub and never require a database or network.
+
+If `prisma generate` complains about a missing `DATABASE_URL`, set any placeholder during the build:
+
+```bash
+DATABASE_URL="postgresql://user:pass@localhost:5432/repopulse" npm run build
+```
+
+## Cards look wrong in GitHub but fine in the browser
+
+- GitHub Camo sanitizes SVG and serves it as an image. RepoPulse cards avoid scripts, external fonts, external images and `foreignObject`, so they should render identically. If you fork the renderers, keep those constraints.
+- Very narrow `width` values can truncate long repository names; the renderers truncate with an ellipsis rather than overflowing.
+- Some themes are light (`github-light`, `minimal`); ensure the surrounding README background does not clash with `hide_border=true`.
+
+## Local Docker issues
+
+- `docker compose up -d db` then wait for the health check (`pg_isready`) before running migrations; the app service already waits for it.
+- If port 5432 is already in use, change the host mapping in `docker-compose.yml` and update `DATABASE_URL`.
+- On Apple Silicon or ARM hosts the image builds natively for Node 22 Alpine; Prisma downloads the matching engine during `npm ci`/`prisma generate`.
+
+## Still stuck?
+
+Open an issue with: the endpoint or page, expected vs actual behavior, HTTP status, sanitized `GET /api/health` output, and relevant `SyncLog` error names. Never paste tokens, private keys, webhook secrets or full `.env` files.

@@ -1,0 +1,193 @@
+RepoPulse runs as a single Next.js application backed by PostgreSQL. You can run it locally with Node.js and Docker, or deploy it to Vercel (or any Node host) with a hosted Postgres database.
+
+## Requirements
+
+- Node.js 20.9 or newer (Node 22 or 24 recommended)
+- npm 10 or newer
+- PostgreSQL 14 or newer (Docker Compose provides PostgreSQL 16)
+- A GitHub OAuth App for dashboard sign-in (optional for guest mode)
+- A GitHub App for connected traffic analytics (optional for guest mode)
+
+## Environment variables
+
+Copy `.env.example` to `.env.local` (or `.env`) and fill in what you need. Guest mode works with none of them. Never commit real secrets.
+
+| Variable | Required for | Notes |
+| --- | --- | --- |
+| `NEXT_PUBLIC_APP_URL` | Links | Public origin used in generated Markdown/HTML. If unset, the request host is used at runtime |
+| `DATABASE_URL` | Connected mode, dashboard | PostgreSQL connection string, e.g. `postgresql://postgres:postgres@localhost:5432/repopulse?schema=public` |
+| `AUTH_SECRET` | Dashboard sign-in | Random 32+ byte secret (`npx auth secret` or `openssl rand -base64 32`) |
+| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | Dashboard sign-in | GitHub OAuth App credentials |
+| `GITHUB_TOKEN` | Optional | Server-side token for public GitHub API calls; raises rate limits from 60 to 5,000 req/h and enables GraphQL language byte counts. No scopes needed for public data |
+| `GITHUB_APP_ID` | Connected mode | Numeric GitHub App ID |
+| `GITHUB_APP_SLUG` | Connected mode | App slug used to build the install URL |
+| `GITHUB_APP_PRIVATE_KEY` | Connected mode | PEM private key. Literal `\n` escapes are supported |
+| `GITHUB_WEBHOOK_SECRET` | Webhooks | Secret configured on the GitHub App webhook |
+| `CRON_SECRET` | Scheduler endpoint | Shared secret for `POST`/`GET /api/cron/sync` |
+| `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` | Optional | Shared cache and rate limits across instances |
+| `SYNC_MAX_REPOS_PER_RUN` | Optional | Repositories per installation per run (default 50) |
+| `SYNC_CONCURRENCY` | Optional | Parallel repository syncs per installation (default 3, max 10) |
+| `GITHUB_REQUEST_TIMEOUT_MS` | Optional | Per-request GitHub timeout (default 10000) |
+
+`AUTH_URL` and `AUTH_TRUST_HOST=true` are only needed behind proxies on non-Vercel hosts. Vercel sets trusted host headers automatically.
+
+## Local development
+
+<Step n={1} title="Install dependencies">
+```bash
+npm install
+cp .env.example .env.local
+```
+</Step>
+
+<Step n={2} title="Start PostgreSQL">
+With Docker installed:
+
+```bash
+docker compose up -d db
+```
+
+Or point `DATABASE_URL` at any PostgreSQL instance (Neon, Supabase, local Postgres).
+</Step>
+
+<Step n={3} title="Apply the schema">
+```bash
+npm run db:deploy      # apply prisma/migrations
+# or, during rapid schema iteration:
+npm run db:push
+```
+</Step>
+
+<Step n={4} title="Optional: seed labeled demo data">
+```bash
+npm run db:seed
+```
+
+This creates the fixture login `repopulse-demo` with synthetic traffic tagged `isDemo: true`. Cards render a visible **Demo data** label. Example:
+
+```text
+/api/stats?username=repopulse-demo&theme=github-dark&layout=detailed
+/api/graph?username=repopulse-demo&period=30
+```
+</Step>
+
+<Step n={5} title="Run the app">
+```bash
+npm run dev
+```
+
+Open `http://localhost:3000`. Guest cards and the generator work immediately. Sign-in and connected features require the auth and GitHub App variables above.
+</Step>
+
+## Docker Compose
+
+`docker-compose.yml` defines two services:
+
+- `db` — PostgreSQL 16 with a persistent volume and health check, exposed on `localhost:5432`.
+- `app` — builds the provided `Dockerfile`, waits for PostgreSQL, applies migrations (`npx prisma migrate deploy`) and starts the Next.js server on `localhost:3000`.
+
+```bash
+# Start only PostgreSQL for local `npm run dev`
+docker compose up -d db
+
+# Build and run the whole stack (database + app)
+docker compose up -d --build
+docker compose logs -f app
+```
+
+Pass GitHub credentials to the app container through an `.env` file or your shell environment. The compose file reads `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET` and `CRON_SECRET` from the host environment if present.
+
+The image is a multi-stage Node 22 Alpine build: dependencies and Prisma client are generated at build time, the Next.js app is built, and only production dependencies plus the build output are kept at runtime.
+
+## Database migrations
+
+- `prisma/migrations/20261230000000_init/migration.sql` is the initial migration generated from `prisma/schema.prisma`.
+- `npm run db:deploy` runs `prisma migrate deploy` (use in production and Docker).
+- `npm run db:migrate` runs `prisma migrate dev` (local development, creates new migrations).
+- `npm run db:generate` regenerates the Prisma client; `npm run build` does this automatically.
+- `npm run db:studio` opens Prisma Studio.
+
+## Deploying to Vercel
+
+1. Push the repository to GitHub.
+2. Create a PostgreSQL database (Neon, Supabase, Vercel Postgres or your own) and copy its pooled connection string.
+3. In Vercel, **Add New → Project** and import the repository. The framework preset should detect Next.js automatically.
+4. Add environment variables from the table above. At minimum for guest mode: none. For connected mode: `DATABASE_URL`, `AUTH_SECRET`, OAuth App variables, GitHub App variables, `GITHUB_WEBHOOK_SECRET`, `CRON_SECRET`, and `NEXT_PUBLIC_APP_URL` (your production URL).
+5. Deploy. The build runs `prisma generate && next build`.
+6. Apply migrations against the production database once:
+   ```bash
+   DATABASE_URL="postgresql://…" npm run db:deploy
+   ```
+   (Or run `npx prisma migrate deploy` in a release step / GitHub Action.)
+7. Update your GitHub OAuth App callback URL to `https://your-domain/api/auth/callback/github` and your GitHub App Setup URL to `https://your-domain/api/github/setup` and Webhook URL to `https://your-domain/api/webhooks/github`.
+8. Run a first sync: sign in, install the App, press **Sync now** — or configure the scheduler below.
+9. Verify:
+   ```bash
+   curl -I "https://your-domain/api/stats?username=octocat"
+   curl "https://your-domain/api/health"
+   ```
+10. Embed your card and test it in a real GitHub README. Remember that Camo may cache images.
+
+<Callout type="warning" title="Vercel function limits">
+`/api/cron/sync` exports `maxDuration = 60`. Hobby projects have shorter function limits and limited cron frequency; Pro/Enterprise plans allow longer durations. Synchronize in batches using `SYNC_MAX_REPOS_PER_RUN` and run the standalone collector in GitHub Actions (or another scheduler) for large installations or tighter intervals. Background collection never runs inside public SVG requests.
+</Callout>
+
+## Scheduling synchronization
+
+### Option A — GitHub Actions (recommended, included)
+
+`.github/workflows/sync-traffic.yml` runs `npm run sync` every 6 hours and on manual dispatch.
+
+Add repository secrets:
+
+- `DATABASE_URL`
+- `GITHUB_APP_ID`
+- `GITHUB_APP_PRIVATE_KEY`
+- `GITHUB_APP_SLUG`
+
+The workflow installs dependencies, generates the Prisma client, optionally runs `prisma migrate deploy`, and executes the collector. It does not need the App to be reachable from the public internet, and it has no serverless timeout limits.
+
+### Option B — Vercel Cron
+
+`vercel.json` schedules a daily call to `/api/cron/sync`:
+
+```json
+{
+  "crons": [{ "path": "/api/cron/sync", "schedule": "0 3 * * *" }]
+}
+```
+
+Vercel invokes the path with `GET` and sends `Authorization: Bearer $CRON_SECRET` automatically when `CRON_SECRET` is defined in the project. Adjust the schedule for your plan's allowed cron frequency. For a public SaaS, prefer an external scheduler calling `POST /api/cron/sync` with the bearer secret every few hours.
+
+### Option C — Any cron / container
+
+```bash
+# Inside a container or server with DATABASE_URL and App credentials
+npm run sync
+```
+
+The command exits `0` on `SUCCESS`/`PARTIAL`, `1` on failure, and `2` when another sync holds the lock.
+
+## Upstash Redis (optional)
+
+Set `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` to share public GitHub response caches and rate-limit counters across serverless instances. Without Redis, RepoPulse uses bounded in-memory storage per instance and degrades gracefully if Redis calls time out.
+
+## Health checks and monitoring
+
+`GET /api/health` returns JSON with `status`, `version`, `timestamp`, `environmentValid` and boolean/state checks for the database, auth, GitHub App, GitHub token, Redis and cron secret. It returns `503` when the database is configured but unreachable or when environment validation fails. No secret values are returned.
+
+Recommended production monitoring:
+
+- Uptime check against `/api/health`.
+- Alert on scheduled sync workflow failures.
+- Review `SyncJob` failures and `SyncLog` errors in the dashboard after GitHub incidents.
+- Vercel Analytics or your hosting provider's logs for SVG response times and cache hit ratios.
+
+## Production hardening checklist
+
+- Use a dedicated, least-privilege PostgreSQL user and require TLS (`sslmode=require`).
+- Rotate `AUTH_SECRET`, OAuth client secret, GitHub App private key, webhook secret and `CRON_SECRET` on a schedule and after any suspected leak.
+- Restrict who can install the GitHub App if you only need personal use.
+- Keep dependencies patched; run `npm run check` and `npm audit` regularly.
+- Put a CDN in front of the deployment if README traffic is high; SVG routes are cache-friendly and ETag-aware.
+- Back up PostgreSQL according to your retention policy.

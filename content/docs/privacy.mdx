@@ -1,0 +1,100 @@
+RepoPulse is designed so that public README cards can never leak private information, and connected analytics stays under the repository owner's control. This page describes exactly what is stored, what is public, and how to remove it.
+
+## Principles
+
+1. **Public cards are derived from explicit opt-in.** Connected repositories are private by default. Only repositories whose owner toggles **Public analytics** on — and that are public on GitHub — appear in public README endpoints.
+2. **Private repositories are structurally excluded.** `getPublicAnalytics` filters on `isPublic = true AND isPrivate = false`; private repositories cannot be opted in, and if a repository becomes private on GitHub, sync forces `isPublic = false` and removes its snapshot.
+3. **Public endpoints read sanitized snapshots only.** README requests read `PublicMetricSnapshot.payload`, never raw tables, tokens, OAuth data, installation IDs or repository settings.
+4. **Credentials stay server-side.** The GitHub App private key, webhook secret, OAuth client secret, installation tokens, OAuth user tokens and cron secret never appear in URLs, SVG markup, logs, client bundles or database snapshots.
+5. **No misleading claims.** RepoPulse does not claim to identify individual visitors, recruiters, companies or countries. GitHub traffic data is aggregate; nothing in the product pretends otherwise.
+
+## What guest mode stores
+
+Guest mode requests (public stats, languages, badges, impact, profile) do not require authentication or a database. Public GitHub API responses are cached in memory (and optionally in Upstash Redis) for up to 10 minutes to reduce API usage. They are not written to PostgreSQL. README image requests are subject to normal server access logs of your hosting provider.
+
+## What connected mode stores
+
+When you sign in and install the GitHub App, RepoPulse stores:
+
+| Data | Table | Purpose |
+| --- | --- | --- |
+| GitHub user ID, login, display name, email, avatar URL | `User` | Account identity and ownership |
+| Installation ID, account ID/login/type, owner user, suspension state | `GitHubInstallation` | Installation management |
+| Repository metadata (GitHub numeric ID, owner, name, description, URL, language, stars, forks, watchers, issues, default branch, timestamps, visibility flags) | `Repository` | Dashboard and repo cards |
+| Daily views, unique views, clones, unique clones | `DailyTraffic` | Lifetime history, charts, growth |
+| Latest 14-day referrer and popular path snapshots with dates | `ReferrerSnapshot`, `PopularPathSnapshot` | Traffic sources and popular content cards |
+| Sanitized public card payload (only for opted-in public repos) | `PublicMetricSnapshot` | Public README rendering |
+| Saved generator components | `CardConfiguration` | Dashboard presets |
+| Default theme | `ThemePreference` | Generator default |
+| Sync job status, timestamps and totals | `SyncJob` | Overlap prevention and sync health |
+| Sync log messages and error summaries | `SyncLog` | Troubleshooting and health |
+| Account/installation/privacy actions | `AuditEvent` | Accountability |
+
+Auth.js JWT sessions are stored in an encrypted, HTTP-only, SameSite=Lax cookie. The `Account` and `Session` tables exist for Auth.js adapter compatibility; the current JWT strategy does not create database sessions, and GitHub OAuth access tokens are kept only inside the encrypted JWT (not in the database).
+
+## What public cards can reveal
+
+For opted-in **public** repositories, anyone with the card URL can see:
+
+- the repository owner and name
+- stars, forks, watchers, open issues, primary language and description
+- lifetime collected views, clones, summed daily uniques
+- daily view and clone series (up to 365 days)
+- latest 14-day referring sites and popular paths
+- collection start date and last-sync timestamp
+
+Cards never display installation IDs, account IDs, user emails, tokens, private repository names, private repository counts or non-opted-in repositories. A request for a private or non-opted-in repository returns the same generic notice as a non-connected repository, so existence is not leaked.
+
+<Callout type="warning" title="Think before opting in">
+Public analytics snapshots are intentionally readable by anyone who knows your GitHub login. Do not opt in a public repository if its traffic patterns, referring sites or popular paths are sensitive. You can revoke public visibility at any time; the snapshot row is deleted immediately.
+</Callout>
+
+## Cookies and authentication
+
+- Auth.js session cookie: HTTP-only, encrypted JWE, SameSite=Lax, Secure on HTTPS deployments, 30-day lifetime.
+- OAuth state/PKCE cookies used during sign-in are handled by Auth.js.
+- No advertising, analytics or third-party tracking cookies are set by RepoPulse.
+- Dashboard mutations require a valid session, resource ownership and same-origin request headers. Auth.js protects OAuth flows with state and PKCE.
+- CSRF on custom mutations is mitigated with same-origin validation plus SameSite=Lax cookies and JSON content-type enforcement.
+
+## Webhooks, signatures and secrets
+
+- GitHub webhooks are verified with HMAC-SHA256 over the raw payload and compared in constant time.
+- The scheduler endpoint requires `CRON_SECRET` via `Authorization: Bearer` or `x-cron-secret`.
+- Rate limit identifiers (IP addresses, user IDs) are hashed with SHA-256 before being used as cache/Redis keys.
+- Logs contain request-level and sync-level metadata (error names, HTTP statuses, repository names), never credentials.
+
+## Data retention
+
+- Traffic history is retained for as long as the installation remains connected to your account, so lifetime cards and year-over-year context keep working.
+- Removing a repository from the GitHub App installation (via GitHub or the `installation_repositories.removed` webhook) deletes that repository's rows and snapshots.
+- Disconnecting an installation deletes the installation and all repositories, daily traffic, snapshots, sync jobs/logs for that installation (cascade + null rules), and records an audit event.
+- Updating repository selection in GitHub triggers discovery again; removed repositories are deleted immediately.
+- Public snapshots store up to 365 recent daily points for card rendering; lifetime totals are computed from all `DailyTraffic` rows.
+- Sync logs for an installation are removed when the installation is deleted (their `installationId` is set to null; logs tied to repositories are also detached). They do not contain analytics payloads.
+
+## Your controls
+
+| Control | Where | Effect |
+| --- | --- | --- |
+| Public analytics per repository | Dashboard → repository detail | Creates or deletes the public snapshot immediately |
+| Disconnect installation | Dashboard → settings | Best-effort uninstall on GitHub + cascades all local data |
+| Export data | Dashboard → settings, or `GET /api/export` | CSV of daily traffic for 7/30/90/365 days |
+| Delete account | Dashboard → settings (`DELETE /api/account`) | Best-effort uninstall of all installations + deletes user and all associated data |
+| Uninstall on GitHub | GitHub App installation settings | Webhook removes local data; Disconnect cleans up if webhooks are unavailable |
+
+## Historical analytics limitations
+
+- History begins when collection is first enabled. Earlier traffic cannot be recovered because GitHub does not expose it.
+- Summed daily unique counts are not deduplicated across days.
+- Referrer and popular-path figures are rolling 14-day aggregates from GitHub and are not additive across snapshots.
+- If GitHub's traffic data itself is delayed or unavailable, RepoPulse shows what it collected and marks failed syncs; it never estimates missing numbers.
+- Deleted or transferred repositories start fresh under their new identity; GitHub numeric IDs are used to avoid mixing repositories with the same name.
+
+## Demo seed data
+
+`npm run db:seed` inserts synthetic data under the login `repopulse-demo`. Every seeded snapshot carries `isDemo: true` and public cards display a visible **Demo data** label. This data is for local previews and must never be presented as real analytics.
+
+## Self-hosting privacy
+
+If you self-host RepoPulse, you are the data controller. Host PostgreSQL and the application in a region that satisfies your obligations, restrict database access, rotate secrets, and configure backups with appropriate retention. The codebase contains no telemetry, remote logging or third-party analytics.

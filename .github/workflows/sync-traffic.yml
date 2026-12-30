@@ -1,0 +1,52 @@
+name: Sync repository traffic
+
+on:
+  schedule:
+    # Every 6 hours. GitHub's traffic API exposes a rolling 14-day window, so
+    # frequent runs guarantee no day is ever missed.
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: repopulse-traffic-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    name: Collect GitHub traffic into PostgreSQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      GITHUB_APP_ID: ${{ secrets.GITHUB_APP_ID }}
+      GITHUB_APP_SLUG: ${{ secrets.GITHUB_APP_SLUG }}
+      GITHUB_APP_PRIVATE_KEY: ${{ secrets.GITHUB_APP_PRIVATE_KEY }}
+      SYNC_MAX_REPOS_PER_RUN: "50"
+      SYNC_CONCURRENCY: "3"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Apply database migrations
+        run: npx prisma migrate deploy
+
+      - name: Run traffic collector
+        run: npm run sync
+
+      # The collector exits 0 for SUCCESS/PARTIAL, 1 for FAILED and 2 when
+      # another sync holds the lock. The workflow fails on exit code 1 or 2.

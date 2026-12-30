@@ -1,0 +1,87 @@
+You can embed a real GitHub analytics card in your README in under a minute. No account, token or deployment is required for **guest mode** cards.
+
+## 1. Open the generator
+
+Go to the [component generator](/generator) (or the generator section on the [home page](/#generator)). Enter a GitHub username such as `octocat`, pick a component and a theme, and watch the live SVG preview update.
+
+The preview is not a mockup — it is returned by the same public endpoint your README will call.
+
+## 2. Copy the embed code
+
+Choose **Markdown**, **HTML** or **Direct SVG** and press copy. A clickable Markdown card looks like this:
+
+```markdown
+[![RepoPulse](https://your-domain.example/api/stats?username=octocat&theme=github-dark)](https://your-domain.example)
+```
+
+Replace `https://your-domain.example` with the URL of the RepoPulse instance you are using (or your own deployment). If you self-host, set `NEXT_PUBLIC_APP_URL` so generated links use the correct origin.
+
+<Callout type="tip" title="Safe by design">
+Embed URLs contain only your username, repository name and visual preferences. Secrets, access tokens and installation credentials never appear in URLs.
+</Callout>
+
+## 3. Paste it into your README
+
+Add the line to a profile README, a repository README, or anywhere Markdown images render. GitHub proxies the SVG through its Camo image service and displays the card next to your content.
+
+```markdown
+## My GitHub Analytics
+
+[![RepoPulse](https://your-domain.example/api/stats?username=octocat&theme=github-dark&layout=detailed)](https://your-domain.example)
+```
+
+## 4. Try more components
+
+A few popular examples:
+
+```markdown
+<!-- Stars and forks card (guest mode) -->
+![Stars and forks](https://your-domain.example/api/stars?username=octocat&theme=tokyo-night)
+
+<!-- Language distribution (guest mode) -->
+![Languages](https://your-domain.example/api/languages?username=octocat&theme=dracula)
+
+<!-- Top repositories by stars (guest mode) -->
+![Top repositories](https://your-domain.example/api/top-repos?username=octocat&theme=nord&limit=5)
+
+<!-- Stars badge -->
+![Stars](https://your-domain.example/api/badge?username=octocat&type=stars&theme=github-dark)
+```
+
+See [Components & endpoints](/docs/components) for all 20 components and every query parameter.
+
+## 5. Optional: show real repository traffic
+
+GitHub only exposes repository views, clones and referrers to people with administrative access, so traffic cannot be derived from a username. To display real traffic:
+
+<Step n={1} title="Sign in with GitHub">
+Create a GitHub OAuth App for dashboard sign-in and set `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`, then sign in at `/signin`.
+</Step>
+
+<Step n={2} title="Install the RepoPulse GitHub App">
+Create a GitHub App with read-only **Administration** and **Metadata** permissions. The install page only requests selected repositories, and the setup URL points to `/api/github/setup`.
+</Step>
+
+<Step n={3} title="Run a sync">
+Trigger **Sync now** from the dashboard, call `POST /api/cron/sync` with your `CRON_SECRET`, or run `npm run sync`. RepoPulse collects GitHub's rolling 14-day traffic and stores daily points by date.
+</Step>
+
+<Step n={4} title="Opt in public repositories">
+Connected repositories are private by default. Toggle **Public analytics** on a public repository in the dashboard. Traffic cards such as `/api/repo`, `/api/traffic`, `/api/graph`, `/api/weekly` and `/api/referrers` will then render real, authorized data for that repository.
+</Step>
+
+Read the [GitHub App setup guide](/docs/github-app) for the full walkthrough, and [Traffic collection & accuracy](/docs/connected-analytics) to understand exactly what the numbers mean.
+
+## Guest mode vs connected mode
+
+| Feature | Guest mode | Connected mode |
+| --- | --- | --- |
+| Followers, stars, forks, public repos | Yes | Yes |
+| Languages, top repos, impact score, profile card | Yes | Yes |
+| Public badges | Yes | Yes |
+| Views, clones, daily unique counts | No | Yes, opted-in public repos only |
+| Graphs, growth, weekly recap, heatmap | No | Yes |
+| Referrers and popular content | No | Yes, latest 14-day window |
+| Private repository analytics in public cards | Never | Never |
+
+Guest cards never substitute demo numbers for missing traffic. When connected data is unavailable, traffic components render an informational card that explains how to enable it.

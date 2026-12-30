@@ -1,0 +1,111 @@
+RepoPulse's core promise is simple: **turn GitHub's rolling 14-day repository traffic into permanent, embeddable analytics** — and be precise about what every number means.
+
+## What GitHub provides
+
+With a read-only GitHub App installation token, RepoPulse calls these endpoints per repository:
+
+| GitHub endpoint | Data | Window |
+| --- | --- | --- |
+| `GET /repos/{owner}/{repo}/traffic/views?per=day` | Daily views and unique views | Rolling 14 days |
+| `GET /repos/{owner}/{repo}/traffic/clones?per=day` | Daily clones and unique clones | Rolling 14 days |
+| `GET /repos/{owner}/{repo}/traffic/popular/referrers` | Referring sites, counts and uniques | Rolling 14 days |
+| `GET /repos/{owner}/{repo}/traffic/popular/paths` | Popular paths, counts and uniques | Rolling 14 days |
+| `GET /repos/{owner}/{repo}` | Stars, forks, watchers (`subscribers_count`), open issues, language, timestamps | Current state |
+
+GitHub overwrites this data as the window slides. If nobody collects it, day 15 is gone forever.
+
+## How history is preserved
+
+Each sync run performs an **idempotent upsert** into `DailyTraffic` using the unique key `(repositoryId, date)`:
+
+```text
+for each day in GitHub's 14-day views + clones response:
+  upsert DailyTraffic(repositoryId, date) = { views, uniqueViews, clones, uniqueClones }
+```
+
+Consequences:
+
+- Running sync twice on the same day produces the same rows; values are refreshed, not added.
+- Overlapping runs on subsequent days update shared days in place and insert only new dates.
+- Historical rows outside the current 14-day window are never touched, so old data survives.
+- There is no double counting from repeatedly summing rolling totals.
+
+Referrers and popular paths are stored as dated snapshots (`ReferrerSnapshot`, `PopularPathSnapshot`) keyed by `(repositoryId, snapshotDate, referrer|path)`. Each sync replaces that day's snapshot atomically. Because GitHub's referrer/path counts are already 14-day aggregates, RepoPulse shows the latest snapshot and **never sums snapshots across dates**.
+
+## What the numbers mean
+
+| Metric shown on cards | Definition | Accuracy notes |
+| --- | --- | --- |
+| Views | Sum of collected daily view counts for all time | Exact total of what was collected |
+| Clones | Sum of collected daily clone counts for all time | Exact total of what was collected |
+| Daily uniques (sum) | Sum of GitHub's per-day unique view counts | **Not deduplicated** across days; the same visitor on two days counts twice |
+| Clone uniques (sum) | Sum of GitHub's per-day unique clone counts | Same limitation as above |
+| Referrers / popular content | Latest GitHub 14-day aggregate snapshot | Counts and uniques are for that rolling window |
+| Growth | Trailing period vs preceding equal period, computed from daily points | Marked partial when collection began inside the current window |
+| View streak | Consecutive days with at least one view ending on the latest recorded day | Breaks on zero-view days or missing dates |
+
+<Callout type="warning" title="We never claim deduplicated lifetime unique visitors">
+GitHub returns aggregate unique counts, not visitor identities. RepoPulse cannot know whether two daily unique visitors are the same person, so every sum of daily uniques is labeled **“Daily uniques (sum)”**. Where a single reporting window matters, use the values within that window. Do not present summed daily uniques as exact lifetime unique people.
+</Callout>
+
+### History starts when collection starts
+
+GitHub does not expose traffic older than its rolling 14-day window. When you connect and run the first sync, RepoPulse collects up to the last 14 days that GitHub still provides. Everything before that is unavailable; the dashboard and cards use the earliest collected date (`since`) in labels such as “Lifetime since …”.
+
+### Missing days
+
+If the collector does not run for more than 14 days, days that rolled out of GitHub's window before collection are permanently missing. For that reason, schedule sync at least daily (every 6 hours is recommended). RepoPulse never interpolates or invents missing days. Charts and growth calculations treat days without stored rows as zero within the requested calendar window, and the growth card reports partial history when the window predates collection.
+
+## The public snapshot
+
+Public README endpoints never query raw traffic tables. After each repository sync (and whenever public analytics is toggled on), RepoPulse rebuilds a sanitized `PublicMetricSnapshot` (`kind = "analytics"`) containing:
+
+- owner, repository name, stars, forks, watchers, open issues, language, description, HTML URL
+- lifetime totals and collection bounds
+- up to 365 recent daily points
+- latest referrer and popular-path rows
+- `generatedAt` timestamp
+
+Rendering reads only `Repository` rows with `isPublic = true AND isPrivate = false` joined to this snapshot for the requested owner. Credentials, raw GitHub responses, private repositories and non-opted-in repositories are excluded structurally.
+
+## Synchronization architecture
+
+There are three ways to run collection, all sharing the same service (`lib/analytics/sync.ts`):
+
+1. `npm run sync` — standalone TypeScript collector for GitHub Actions, cron, or containers.
+2. `POST` or `GET /api/cron/sync` — scheduler endpoint protected by `CRON_SECRET` (suitable for Vercel Cron).
+3. **Sync now** in the dashboard — authenticated, ownership-checked, manual sync of one installation.
+
+### Run sequence
+
+1. **Lock** — a `SyncJob` row is created with a unique `lockKey` (`sync:all` for scheduled runs, `installation:<id>` for manual runs). A second concurrent run fails fast with `SyncLockError`. Stale locks older than 30 minutes are marked `FAILED` and released.
+2. **Installations** — active (non-suspended) installations are processed in sequence.
+3. **Repository discovery** — `GET /installation/repositories` lists every granted repository (paginated, up to 1,000). Repositories are upserted by GitHub numeric ID. Repositories removed from the installation are deleted along with their history. Private repositories are forced out of public analytics and have their snapshots removed.
+4. **Incremental batching** — repositories are ordered by `lastSyncedAt` ascending (never-synced first), then name. At most `SYNC_MAX_REPOS_PER_RUN` (default 50) are synced per installation per run; the rest are reported as deferred and picked up next run.
+5. **Bounded concurrency** — up to `SYNC_CONCURRENCY` (default 3) repositories sync in parallel. Each repository fetches details plus four traffic endpoints in parallel.
+6. **Transactional writes** — daily upserts, repository metadata, and that day's referrer and popular-path snapshots are committed in one transaction per repository.
+7. **Snapshot refresh** — opted-in public repositories get a fresh sanitized snapshot.
+8. **Report and logs** — per-repository errors are captured in `SyncLog`, other repositories continue, and the job finishes as `SUCCESS`, `PARTIAL` or `FAILED` with totals in `stats`.
+
+### Rate limits, retries and failures
+
+- Every GitHub REST call uses a timeout (`GITHUB_REQUEST_TIMEOUT_MS`, default 10 s), bounded retries with exponential backoff and jitter for network errors and 5xx/408 responses.
+- Rate-limit responses (`403` with remaining 0, `429`, `Retry-After`) wait only when the reset is within the configured short delay; otherwise a `GitHubRateLimitError` is raised, the repository or installation is marked failed, and the next scheduled run catches up.
+- A failure on one repository never aborts the whole job unless every installation fails.
+- Sync is safe to retry at any time because all writes are idempotent by key.
+- Error summaries in logs and job records contain only error names, HTTP statuses and repository names — never tokens or private keys.
+
+<Callout type="info" title="Sync frequency recommendation">
+Schedule the collector at least once per day and preferably every 6 hours. The included GitHub Actions workflow runs every 6 hours and can also be triggered manually. Vercel's Hobby plan limits cron frequency, so combine Vercel Cron with the standalone collector if you need tighter intervals.
+</Callout>
+
+## Sync health in the dashboard
+
+The dashboard shows:
+
+- the latest scheduled job status and time;
+- recent manual and scheduled job records for your installations;
+- per-repository `lastSyncedAt` timestamps;
+- the latest sync log lines, including partial failures.
+
+A repository with no `lastSyncedAt` has been discovered but never synced. A private repository is still synced for the owner's dashboard while remaining ineligible for public cards.

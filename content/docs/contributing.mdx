@@ -1,0 +1,96 @@
+RepoPulse is open source under the MIT License. Contributions are welcome — bug reports, new themes, renderer fixes, documentation improvements and tests.
+
+## Architecture at a glance
+
+```text
+app/                      Next.js App Router pages and route handlers
+  api/<component>/        Public SVG endpoints (ETag + CDN cache headers)
+  api/installations/      Authenticated installation management and manual sync
+  api/repositories/       Public analytics opt-in toggle
+  api/cron/sync/          Protected scheduled sync
+  api/webhooks/github/    Signature-verified GitHub App webhook
+  dashboard/              Authenticated analytics dashboard
+  docs/                   MDX documentation (content/docs/*.mdx)
+components/               Landing page, generator, dashboard, docs, shadcn-style UI
+lib/
+  github/                 REST client, GraphQL client, GitHub App auth, public data
+  analytics/              Aggregation, snapshots, sync service, dashboard queries
+  svg/                    Escaping, themes, 20 renderers, notices, HTTP helpers
+  cache/                  In-memory + optional Upstash Redis cache
+  security/               Rate limits, webhook signatures, same-origin, hashing
+  params.ts               Zod query validation for every card parameter
+  auth.ts                 Auth.js config (GitHub OAuth, JWT sessions)
+prisma/                   Schema, initial migration, labeled demo seed
+scripts/sync-traffic.ts   Standalone collector
+tests/                    Vitest unit + mocked integration tests, Playwright E2E
+docs/ARCHITECTURE.md      Deeper design and accuracy rules
+```
+
+Key invariants:
+
+- **Public renderers never touch raw tables or GitHub traffic.** They read `PublicMetricSnapshot` for connected repositories and cached public GitHub API data for guest cards.
+- **Sync is idempotent and lock-protected.** Never add code paths that add rolling totals; always upsert `(repositoryId, date)`.
+- **Never label summed daily uniques as lifetime unique visitors.**
+- **No secrets in URLs, SVG, logs or client bundles.**
+- **SVGs are static, escaped and self-contained** — no scripts, external fonts/images or `foreignObject`.
+
+## Local workflow
+
+```bash
+npm install
+cp .env.example .env.local
+docker compose up -d db
+npm run db:deploy
+npm run db:seed          # optional, labeled demo data
+npm run dev
+```
+
+Quality gates:
+
+```bash
+npm run typecheck        # tsc --noEmit (strict)
+npm run lint             # ESLint (Next.js flat config)
+npm run test             # Vitest unit + integration tests
+npm run build            # production build
+npm run test:e2e         # Playwright (requires browsers: npx playwright install chromium)
+```
+
+`npm run check` runs typecheck, lint and unit/integration tests together.
+
+## Adding a component
+
+1. Implement the renderer in `lib/svg/` using primitives from `lib/svg/core.ts` (escape every dynamic string, use theme tokens, resolve colors through `validateHex`).
+2. Add a route under `app/api/<name>/route.ts` that uses `handleSvgRoute` and validates params through `lib/params.ts`.
+3. Register the component in `lib/components-registry.ts` so it appears in the generator and gallery.
+4. Add unit tests for rendering, escaping and invalid input.
+5. Document the endpoint and parameters in `content/docs/components.mdx`.
+
+## Adding a theme
+
+Add a complete `Theme` object in `lib/themes.ts`, optionally an alias, and run the theme registry tests. Themes are pure data and automatically flow to the generator, `/api/themes` and the theme gallery.
+
+## Testing expectations
+
+- **Unit tests** cover themes, parameter validation, SVG escaping and renderers, aggregation math (growth, streaks, impact, milestones), cache behavior, webhook signature verification, formatters and i18n.
+- **Integration tests** mock `fetch` to exercise route handlers end-to-end: valid SVG with cache headers, ETag `304`, `400` error cards, `404` responses, connected snapshot rendering, and unauthenticated dashboard API rejection.
+- **End-to-end tests** start the app and verify the landing page, generator preview updates, copy code output and SVG API responses.
+
+Please add a regression test with every bug fix.
+
+## Code style
+
+- TypeScript strict mode with `noUncheckedIndexedAccess`. Avoid `any`; use `unknown` plus narrowing.
+- Prettier defaults (double quotes, semicolons, trailing commas, 100-column width). Run `npm run format` before committing.
+- Keep server-only logic out of files imported by client components. `lib/themes.ts`, `lib/format.ts`, `lib/params.ts` and `lib/components-registry.ts` are safe for shared use.
+- Comments should explain *why* (accuracy rules, security decisions, GitHub quirks), not restate code.
+
+## Security disclosures
+
+Please do not open a public issue for a vulnerability. Contact the maintainers privately with reproduction steps and affected versions. We aim to acknowledge reports quickly and will credit reporters in the fix notes unless asked otherwise.
+
+## Pull requests
+
+- Keep changes focused; separate refactors from behavior changes.
+- Describe the user-visible change, any GitHub permission or accuracy implications, and the tests you ran.
+- Update documentation when parameters, endpoints, env vars or permissions change.
+- By contributing you agree your changes are licensed under the MIT License.

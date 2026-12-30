@@ -1,0 +1,143 @@
+RepoPulse exposes public SVG endpoints for README embedding, session-authenticated JSON endpoints for the dashboard, and two operational endpoints for schedulers and GitHub webhooks.
+
+## Public SVG endpoints
+
+All public endpoints use `GET`, run on the Node.js runtime, and accept the shared query parameters documented in [Components & endpoints](/docs/components).
+
+| Path | Purpose |
+| --- | --- |
+| `/api/stats` | Overall statistics; `layout=minimal` profile; `layout=detailed` analytics |
+| `/api/traffic` | Lifetime traffic overview for all opted-in public repositories |
+| `/api/repo` | One repository (connected traffic if opted in, public repo stats otherwise) |
+| `/api/graph` | Line or bar traffic chart (`chart=line\|bar`) |
+| `/api/growth` | Period-over-period growth card |
+| `/api/badge` | Compact badges for views, visitors, clones, growth, milestone, stars, forks, followers, repos |
+| `/api/top-repos` | Top repositories by views/clones (connected) or stars/forks (public) |
+| `/api/referrers` | Referring sites, latest 14-day window |
+| `/api/popular` | Popular content paths, latest 14-day window |
+| `/api/compare` | Side-by-side repository comparison |
+| `/api/heatmap` | Calendar heatmap or repository-by-bucket intensity grid |
+| `/api/languages` | Language distribution |
+| `/api/stars` | Stars and forks card |
+| `/api/weekly` | 7-day recap vs previous 7 days |
+| `/api/impact` | Developer Impact Score |
+| `/api/profile` | Minimal profile card (same as `/api/stats?layout=minimal`) |
+
+### Request example
+
+```bash
+curl -i "http://localhost:3000/api/stats?username=octocat&theme=github-dark&layout=detailed"
+```
+
+```http
+HTTP/1.1 200 OK
+Content-Type: image/svg+xml; charset=utf-8
+Cache-Control: public, max-age=600, s-maxage=3600, stale-while-revalidate=86400
+ETag: W/"…"
+X-Content-Type-Options: nosniff
+Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'
+Referrer-Policy: no-referrer
+Cross-Origin-Resource-Policy: cross-origin
+```
+
+### Caching and ETags
+
+| Response | Cache-Control |
+| --- | --- |
+| Guest/public card | `public, max-age=600, s-maxage=3600, stale-while-revalidate=86400` |
+| Connected card (snapshot) | `public, max-age=900, s-maxage=3600, stale-while-revalidate=86400` |
+| Invalid input, notices, errors | `no-store` |
+
+Every SVG response has a weak ETag derived from a SHA-1 hash of the body. Requests with a matching `If-None-Match` header receive `304 Not Modified` with no body.
+
+Public GitHub profile data is cached for 10 minutes in-process (or in Upstash Redis when configured) with in-flight request coalescing. Language byte breakdowns are cached for one hour. Connected cards read only pre-computed `PublicMetricSnapshot` rows, so an image request never calls GitHub or scans raw traffic tables.
+
+<Callout type="warning" title="GitHub Camo caching">
+GitHub fetches README images through its Camo proxy, which caches aggressively and may not honor every directive. Treat cache headers as guidance: a README image can lag behind a sync or parameter update. Open the SVG URL directly in a browser or use the generator preview to bypass Camo while testing.
+</Callout>
+
+### Status codes and error cards
+
+| Situation | HTTP status | Response |
+| --- | --- | --- |
+| Valid card | `200` | SVG card |
+| Missing/invalid parameter | `400` | SVG “Invalid card configuration” card |
+| GitHub user or public repository not found | `404` | SVG “not found” notice |
+| Connected analytics not enabled or repo not opted in | `200` | SVG “Traffic analytics not connected” notice |
+| Upstream GitHub API failure | `200` | SVG “Temporarily unavailable” notice |
+| GitHub rate limit reached | `200` | SVG “GitHub rate limit reached” notice |
+| Rate limited by RepoPulse | `200` | SVG retry notice (badge limit) |
+| Unexpected server error | `200` | Generic SVG notice; details logged server-side |
+
+Non-2xx responses would show as broken images in many READMEs, so expected “data not available” states return a friendly SVG card with status `200` and `Cache-Control: no-store`. Internal error messages, stack traces, secrets and upstream response bodies are never included.
+
+## Authenticated APIs
+
+These routes require an Auth.js session cookie (GitHub OAuth sign-in) and verify that the user still exists in the database. Mutating routes also enforce same-origin checks and rate limits.
+
+| Method & path | Body | Description |
+| --- | --- | --- |
+| `GET /api/installations` | — | List the user's GitHub App installations and repository counts |
+| `DELETE /api/installations/:id` | — | Disconnect an installation (best-effort GitHub uninstall + local cascade delete) |
+| `POST /api/installations/:id/sync` | — | Run a manual sync for one installation (6 per minute per user) |
+| `PATCH /api/repositories/:id/privacy` | `{ "isPublic": true }` | Opt a public repository into or out of public README analytics |
+| `GET /api/export?days=30&repo=:id` | — | Download daily traffic as CSV |
+| `GET /api/card-configs` | — | List saved generator presets (up to 50) |
+| `POST /api/card-configs` | `{ name, endpoint, params }` | Save a generator preset |
+| `PATCH /api/card-configs/:id` | `{ name }` | Rename a preset |
+| `DELETE /api/card-configs/:id` | — | Delete a preset |
+| `GET /api/preferences` | — | Read default theme preference |
+| `PUT /api/preferences` | `{ theme, customColors? }` | Save default theme preference |
+| `DELETE /api/account` | — | Delete account, installations and all stored analytics |
+
+JSON error responses use `{ "error": "message" }` with statuses `400`, `401`, `403`, `404`, `409`, `413`, `415`, `429`, `500`, `503`. Mismatched request origins on mutating routes receive `403`.
+
+## Operational endpoints
+
+### `GET|POST /api/cron/sync`
+
+Runs the global synchronization job. Protected by `CRON_SECRET`, supplied as either header:
+
+```http
+Authorization: Bearer $CRON_SECRET
+```
+
+or `x-cron-secret: $CRON_SECRET`. Vercel Cron triggers the `GET` form automatically when `CRON_SECRET` is set in the project environment.
+
+| Status | Meaning |
+| --- | --- |
+| `200` | Job finished with `SUCCESS` or `PARTIAL` (see `report.status`) |
+| `401` | Missing or incorrect secret |
+| `409` | Another sync job holds the lock |
+| `500` | Job status `FAILED` or unexpected failure |
+| `503` | `CRON_SECRET`, database or GitHub App is not configured |
+
+```bash
+curl -X POST http://localhost:3000/api/cron/sync \
+  -H "Authorization: Bearer $CRON_SECRET"
+```
+
+### `POST /api/webhooks/github`
+
+Receives GitHub App webhook deliveries. Requires `GITHUB_WEBHOOK_SECRET`; the route verifies `X-Hub-Signature-256` against the raw body with HMAC-SHA256 and a constant-time comparison before parsing JSON.
+
+Handled events:
+
+- `ping` — responds `{ ok: true, pong: true }`.
+- `installation` (`created`, `deleted`, `suspend`, `unsuspend`) — links a personal installation to an existing user when the account login matches, deletes local data on uninstall, and tracks suspension.
+- `installation_repositories` (`added`, `removed`) — adds minimal repository rows or removes access immediately.
+
+Other events return `202` and are ignored. Delivery processing is intentionally lightweight; full metadata and traffic are fetched by the sync job.
+
+## Other public JSON endpoints
+
+| Endpoint | Description |
+| --- | --- |
+| `GET /api/themes` | Theme registry as JSON (cached one hour at the CDN) |
+| `GET /api/health` | Configuration and database health. Returns `503` with `status: "degraded"` when the database is configured but unreachable or env validation fails. Never includes secrets |
+
+## Rate limits
+
+Public SVG routes share a per-IP fixed window of 600 requests per minute per endpoint scope. Dashboard APIs use per-user limits (manual sync: 6/min, CSV export: 20/min). When Upstash Redis is configured, limits are shared across instances; otherwise a bounded in-memory map is used and each server instance enforces its own window.
+
+If you run a large README audience behind GitHub's Camo proxy, most image fetches are served from Camo's cache and never reach your deployment. Monitor your Vercel function invocations and consider a CDN in front of the SVG routes for very high traffic.

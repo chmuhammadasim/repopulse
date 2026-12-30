@@ -1,0 +1,293 @@
+// RepoPulse database schema
+// PostgreSQL + Prisma. See docs/ARCHITECTURE.md for the data-flow and accuracy rules.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Auth.js models (JWT sessions are used, but Account/Session are kept for
+// adapter compatibility and future database-session support).
+// ---------------------------------------------------------------------------
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String?   @unique
+  emailVerified DateTime?
+  image         String?
+  githubId      BigInt?   @unique
+  githubLogin   String?   @unique
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  accounts        Account[]
+  sessions        Session[]
+  installations   GitHubInstallation[]
+  cardConfigs     CardConfiguration[]
+  themePreference ThemePreference?
+  auditEvents     AuditEvent[]
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ---------------------------------------------------------------------------
+// GitHub App installations and repositories
+// ---------------------------------------------------------------------------
+
+model GitHubInstallation {
+  id             String    @id @default(cuid())
+  installationId BigInt    @unique
+  accountId      BigInt
+  accountLogin   String
+  accountType    String    @default("User")
+  userId         String?
+  suspendedAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  user         User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+  repositories Repository[]
+  syncJobs     SyncJob[]
+  syncLogs     SyncLog[]
+  auditEvents  AuditEvent[]
+
+  @@index([userId])
+  @@index([accountLogin])
+}
+
+model Repository {
+  id              String    @id @default(cuid())
+  githubId        BigInt    @unique
+  installationId  String
+  owner           String
+  name            String
+  fullName        String
+  description     String?   @db.Text
+  htmlUrl         String?
+  homepage        String?
+  language        String?
+  defaultBranch   String?
+  stars           Int       @default(0)
+  forks           Int       @default(0)
+  // GitHub "subscribers_count" (true watchers), not watchers_count (stars).
+  watchers        Int       @default(0)
+  openIssues      Int       @default(0)
+  isPrivate       Boolean   @default(false)
+  // Explicit opt-in: only repositories toggled public by their owner are ever
+  // exposed through public README endpoints. Private repos can never be public.
+  isPublic        Boolean   @default(false)
+  pushedAt        DateTime?
+  githubCreatedAt DateTime?
+  lastSyncedAt    DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  installation GitHubInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+
+  dailyTraffic         DailyTraffic[]
+  referrerSnapshots    ReferrerSnapshot[]
+  popularPathSnapshots PopularPathSnapshot[]
+  publicSnapshots      PublicMetricSnapshot[]
+  syncLogs             SyncLog[]
+
+  @@unique([owner, name])
+  @@index([installationId])
+  @@index([owner, isPublic])
+  @@index([isPublic])
+}
+
+// ---------------------------------------------------------------------------
+// Historical analytics. Collections are idempotent upserts keyed by date so
+// GitHub's rolling 14-day window is never double counted.
+// ---------------------------------------------------------------------------
+
+model DailyTraffic {
+  id           String   @id @default(cuid())
+  repositoryId String
+  date         DateTime @db.Date
+  views        Int      @default(0)
+  uniqueViews  Int      @default(0)
+  clones       Int      @default(0)
+  uniqueClones Int      @default(0)
+  collectedAt  DateTime @default(now()) @updatedAt
+
+  repository Repository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+
+  @@unique([repositoryId, date])
+  @@index([date])
+}
+
+model ReferrerSnapshot {
+  id           String   @id @default(cuid())
+  repositoryId String
+  snapshotDate DateTime @db.Date
+  referrer     String   @db.VarChar(255)
+  count        Int      @default(0)
+  uniques      Int      @default(0)
+  collectedAt  DateTime @default(now())
+
+  repository Repository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+
+  @@unique([repositoryId, snapshotDate, referrer])
+  @@index([snapshotDate])
+}
+
+model PopularPathSnapshot {
+  id           String   @id @default(cuid())
+  repositoryId String
+  snapshotDate DateTime @db.Date
+  path         String   @db.VarChar(512)
+  title        String?  @db.VarChar(512)
+  count        Int      @default(0)
+  uniques      Int      @default(0)
+  collectedAt  DateTime @default(now())
+
+  repository Repository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+
+  @@unique([repositoryId, snapshotDate, path])
+  @@index([snapshotDate])
+}
+
+// Sanitized, pre-computed data used by public README endpoints. Rendering reads
+// this table (never credentials, never raw GitHub responses).
+model PublicMetricSnapshot {
+  id           String   @id @default(cuid())
+  repositoryId String
+  kind         String   @default("analytics")
+  payload      Json
+  generatedAt  DateTime @default(now()) @updatedAt
+
+  repository Repository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+
+  @@unique([repositoryId, kind])
+}
+
+// ---------------------------------------------------------------------------
+// Product configuration, sync bookkeeping and audit trail
+// ---------------------------------------------------------------------------
+
+model CardConfiguration {
+  id        String   @id @default(cuid())
+  userId    String
+  name      String
+  endpoint  String
+  params    Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model ThemePreference {
+  id           String   @id @default(cuid())
+  userId       String   @unique
+  theme        String   @default("github-dark")
+  customColors Json?
+  updatedAt    DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model SyncJob {
+  id             String    @id @default(cuid())
+  jobType        String
+  status         String    @default("RUNNING")
+  // Holds the lock key only while RUNNING; null once finished (Postgres allows
+  // multiple NULLs in a unique index), preventing overlapping runs atomically.
+  lockKey        String?   @unique
+  installationId String?
+  startedAt      DateTime  @default(now())
+  finishedAt     DateTime?
+  stats          Json?
+  error          String?   @db.Text
+
+  installation GitHubInstallation? @relation(fields: [installationId], references: [id], onDelete: SetNull)
+  logs         SyncLog[]
+
+  @@index([status])
+  @@index([startedAt])
+  @@index([installationId])
+}
+
+model SyncLog {
+  id             String   @id @default(cuid())
+  jobId          String?
+  installationId String?
+  repositoryId   String?
+  level          String   @default("info")
+  message        String   @db.Text
+  context        Json?
+  createdAt      DateTime @default(now())
+
+  job          SyncJob?            @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  installation GitHubInstallation? @relation(fields: [installationId], references: [id], onDelete: SetNull)
+  repository   Repository?         @relation(fields: [repositoryId], references: [id], onDelete: SetNull)
+
+  @@index([jobId])
+  @@index([installationId])
+  @@index([createdAt])
+}
+
+model AuditEvent {
+  id             String   @id @default(cuid())
+  userId         String?
+  installationId String?
+  actorType      String   @default("user")
+  action         String
+  targetType     String?
+  targetId       String?
+  metadata       Json?
+  createdAt      DateTime @default(now())
+
+  user         User?               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  installation GitHubInstallation? @relation(fields: [installationId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([action])
+  @@index([createdAt])
+}

@@ -1,0 +1,92 @@
+Every card is styled by a single `theme` parameter. Themes define background, border, title/accent, text, muted tones, chart accents and positive/negative colors. The registry lives in `lib/themes.ts` and is shared by the SVG renderer, the generator and `/api/themes`.
+
+## Built-in themes
+
+| Theme id | Name | Mode | Background | Accent (title) |
+| --- | --- | --- | --- | --- |
+| `github-dark` | GitHub Dark | Dark | `#0d1117` | `#58a6ff` |
+| `github-light` | GitHub Light | Light | `#ffffff` | `#0969da` |
+| `dracula` | Dracula | Dark | `#282a36` | `#bd93f9` |
+| `cyberpunk` | Cyberpunk | Dark | `#0a0014` | `#00f0ff` |
+| `nord` | Nord | Dark | `#2e3440` | `#88c0d0` |
+| `monokai` | Monokai | Dark | `#272822` | `#a6e22e` |
+| `solarized` | Solarized | Dark | `#002b36` | `#b58900` |
+| `tokyo-night` | Tokyo Night | Dark | `#1a1b26` | `#7aa2f7` |
+| `catppuccin` | Catppuccin | Dark | `#1e1e2e` | `#cba6f7` |
+| `rose-pine` | Rose Pine | Dark | `#191724` | `#ebbcba` |
+| `midnight` | Midnight | Dark | `#0a1224` | `#7dd3fc` |
+| `matrix` | Matrix | Dark | `#000000` | `#00ff41` |
+| `neon` | Neon | Dark | `#0b0b16` | `#ff5cf4` |
+| `minimal` | Minimal | Light | `#fafafa` | `#18181b` |
+| `high-contrast` | High Contrast | Dark | `#000000` | `#ffff00` |
+
+Aliases: `dark` → `github-dark`, `light` → `github-light`, `default` → `github-dark`, `tokyonight` → `tokyo-night`, `rosepine` → `rose-pine`, `contrast` → `high-contrast`.
+
+```markdown
+![Stats](https://your-domain.example/api/stats?username=octocat&theme=rose-pine)
+```
+
+`GET /api/themes` returns the full registry as JSON, including every color token.
+
+## Custom colors
+
+Override any theme with four optional six-digit hex parameters. The `#` is optional in URLs.
+
+| Parameter | Affects |
+| --- | --- |
+| `bg_color` | Card background |
+| `title_color` | Title text, accent bars, chart lines, focus highlights |
+| `text_color` | Metric values and primary labels |
+| `border_color` | Outer card border (when borders are enabled) |
+
+Muted tones are derived by blending `text_color` with `bg_color`, so custom colors remain readable without extra parameters.
+
+```markdown
+![Custom](https://your-domain.example/api/traffic?username=octocat&bg_color=090d16&title_color=7dd3fc&text_color=e2e8f0&border_color=1e293b&hide_border=false&border_radius=18)
+```
+
+<Callout type="warning" title="Strict color validation">
+Colors must be exactly six hexadecimal digits. Named colors, `rgb()`, gradients and any other values are rejected with a `400` SVG error card. This strict allow-list is what makes SVG injection impossible through color parameters.
+</Callout>
+
+## Shape, spacing and icons
+
+- `border_radius` accepts `0`–`32` (default `12`).
+- `hide_border=true` removes the outer stroke.
+- `width` (`280`–`960`) reflows grids, charts and text truncation; badges ignore it.
+- `height` (`100`–`900`) only adds vertical space below the natural content height. Content is never clipped.
+- `icon=false` hides the brand mark, metric icons and badge pulse mark.
+- `rank=false` hides the impact score on the detailed stats card and shows account age instead.
+
+## Typography and rendering environment
+
+Card SVGs use system font stacks only (`Inter`/`Segoe UI`/Helvetica/Arial for text; platform monospace for numbers and code). No web fonts are downloaded, no scripts run and no external images are referenced, so cards render consistently when GitHub serves them through its image proxy.
+
+If you need typography control beyond what the built-in cards provide, self-host and fork the renderers in `lib/svg/`. The generated SVG is plain markup with standard `text` elements.
+
+## Locales and number formatting
+
+`locale` accepts `en`, `es`, `fr`, `de`, `pt`, `hi`, `ja`, `zh`. It localizes card titles, metric labels, error notices, date formatting and numbers. Brand names, repo names, paths and referrer hostnames stay as provided by GitHub.
+
+`format=compact` (default) renders `12.4k`, `1.2M`; `format=full` renders locale-grouped numbers such as `12,450`.
+
+```markdown
+![Stats](https://your-domain.example/api/stats?username=octocat&locale=de&format=full&theme=nord)
+```
+
+## Animation
+
+`animation=true` adds a subtle CSS fade/translate animation to card groups and a gentle opacity fade to badges. There is no JavaScript, no SMIL and no layout-shifting motion. A complete static fallback always exists, and the embedded stylesheet disables animations under `prefers-reduced-motion: reduce`.
+
+<Callout type="info" title="GitHub compatibility first">
+GitHub's Camo image proxy and sanitizers can change how SVG features behave. RepoPulse treats animation strictly as progressive enhancement and defaults it to `false`. Test any change to the SVG renderers by embedding a real card in a GitHub README before relying on it.
+</Callout>
+
+## Adding a theme
+
+1. Add a `Theme` object to `THEMES` in `lib/themes.ts` with all required color tokens.
+2. Optionally add an alias in `THEME_ALIASES`.
+3. Run `npm run test` — the theme registry tests verify unique ids, valid hex colors and required tokens.
+4. Update the table in this document if you are contributing upstream.
+
+Themes are pure data, so no renderer changes are needed.

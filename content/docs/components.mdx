@@ -1,0 +1,158 @@
+RepoPulse ships 20 embeddable SVG components. Every endpoint returns `image/svg+xml; charset=utf-8` and is designed to stay legible inside GitHub's constrained README renderer.
+
+## Component reference
+
+| # | Component | Endpoint | Access | Repository param |
+| --- | --- | --- | --- | --- |
+| 1 | Overall statistics | `/api/stats` | Guest + connected | None |
+| 2 | Repository traffic / repo card | `/api/repo` | Connected traffic, public repo fallback | Optional |
+| 3 | Repository views badge | `/api/badge?type=views` | Connected | Optional |
+| 4 | Unique visitor badge | `/api/badge?type=visitors` | Connected | Optional |
+| 5 | Clone badge | `/api/badge?type=clones` | Connected | Optional |
+| 6 | Traffic line graph | `/api/graph` or `/api/graph?chart=line` | Connected | Optional |
+| 7 | Traffic bar chart | `/api/graph?chart=bar` | Connected | Optional |
+| 8 | Top repositories | `/api/top-repos` | Guest (stars/forks) + connected (views/clones) | None |
+| 9 | Popular content | `/api/popular` | Connected | Optional |
+| 10 | Referring websites | `/api/referrers` | Connected | Optional |
+| 11 | Repository comparison | `/api/compare?repos=a,b` | Guest (stars/forks) + connected (views/clones) | `repos` required |
+| 12 | Traffic growth | `/api/growth` | Connected | Optional |
+| 13 | Repository heatmap | `/api/heatmap` | Connected | Optional |
+| 14 | Language distribution | `/api/languages` | Guest | None |
+| 15 | Stars & forks | `/api/stars` | Guest | None |
+| 16 | Weekly summary | `/api/weekly` | Connected | Optional |
+| 17 | Milestone badge | `/api/badge?type=milestone` | Connected | Optional |
+| 18 | Developer impact card | `/api/impact` | Guest | None |
+| 19 | Minimal profile card | `/api/profile` or `/api/stats?layout=minimal` | Guest | None |
+| 20 | Detailed analytics card | `/api/stats?layout=detailed` | Guest + connected | None |
+
+`/api/traffic` is also available as a dedicated overall-traffic endpoint (equivalent to `/api/repo` without a repository).
+
+<Callout type="info" title="Optional repository parameter">
+When a connected component omits `repo`, it aggregates every opted-in public repository owned by `username`. When `repo` is supplied, the card shows only that repository if it is public, opted in and connected.
+</Callout>
+
+## Query parameters
+
+All endpoints share one validated parameter set. Unknown parameters are ignored; invalid values return a `400` SVG error card.
+
+| Parameter | Values | Default | Notes |
+| --- | --- | --- | --- |
+| `username` | GitHub login | required | 1–39 characters, letters, digits, single hyphens |
+| `repo` | Repository name | none | `A–Z a–z 0–9 . _ -`, up to 100 chars |
+| `repos` | Comma-separated names | none | 2–6 repositories; used by `/api/compare` |
+| `theme` | Theme id or alias | `github-dark` | `dark` and `light` are accepted aliases |
+| `layout` | `default`, `compact`, `detailed`, `minimal` | `default` | `minimal` renders the profile card; `detailed` adds languages, top repo and impact score |
+| `period` | `7`, `14`, `30`, `90`, `180`, `365` | `30` | Days used by graphs, growth, heatmap and the growth badge |
+| `title` | Text up to 80 chars | component default | Ignored by badges (use `label`) |
+| `label` | Text up to 24 chars | localized label | Badges only |
+| `show` | Comma list of metrics | component default | See metrics below |
+| `hide` | Comma list of metrics | none | Removes metrics from the default set |
+| `hide_border` | `true` / `false` | `false` | Hides the outer border |
+| `bg_color` | 6-digit hex | theme background | `#` optional |
+| `title_color` | 6-digit hex | theme title | Accent color for charts, bars and highlights |
+| `text_color` | 6-digit hex | theme text | Primary values and labels |
+| `border_color` | 6-digit hex | theme border | Outer border stroke |
+| `border_radius` | `0`–`32` | `12` | Pixels |
+| `locale` | `en`, `es`, `fr`, `de`, `pt`, `hi`, `ja`, `zh` | `en` | Localizes labels, dates and number formatting |
+| `animation` | `true` / `false` | `false` | Subtle CSS-only fade; respects `prefers-reduced-motion` |
+| `icon` | `true` / `false` | `true` | Brand mark and metric icons |
+| `width` | `280`–`960` | natural | Pixels; ignored by badges. Layouts reflow to the width |
+| `height` | `100`–`900` | natural | Extra height adds space below content; content is never clipped |
+| `rank` | `true` / `false` | `true` | Shows impact score on the detailed stats card |
+| `format` | `compact` / `full` | `compact` | `12.4k` vs `12,450` |
+| `chart` | `line` / `bar` | `line` | `/api/graph` only |
+| `limit` | `1`–`10` | `5` | Rows for top repos, referrers and popular content |
+| `metric` | `views`, `clones`, `stars`, `forks` | auto | Top repos and comparison default to `views` when connected, otherwise `stars` |
+| `type` | `views`, `visitors`, `unique-views`, `clones`, `unique-clones`, `growth`, `milestone`, `stars`, `forks`, `followers`, `repos` | `views` | Badges only |
+| `style` | `flat`, `flat-square` | `flat` | Badges only |
+| `mode` | `auto`, `calendar`, `repos` | `auto` | Heatmap only: calendar for one repo, repo grid for multiple |
+
+### Metrics for `show` and `hide`
+
+`views`, `visitors`, `clones`, `stars`, `forks`, `followers`, `repos`.
+
+- On the **overall stats** card: `views`, `visitors` (daily uniques summed), `clones`, `stars`, `forks`, `followers`, `repos` (public repositories).
+- On **repo** and **traffic** cards: `views`, `visitors`, `clones`, `stars`, `forks`, `repos` (watchers).
+- Traffic metrics are silently omitted in guest mode because they are unavailable — they are never replaced with fake values.
+
+<Callout type="warning" title="Unique visitor accuracy">
+GitHub returns aggregate unique counts rather than visitor identities. RepoPulse reports exact lifetime views and clones, and always labels summed daily uniques as **“Daily uniques (sum)”**. Summing daily uniques can count the same person more than once across days, so it is never presented as deduplicated lifetime unique visitors.
+</Callout>
+
+## Examples
+
+```markdown
+<!-- Detailed overall card with custom accent -->
+![GitHub Analytics](https://your-domain.example/api/stats?username=octocat&layout=detailed&theme=tokyo-night&title_color=7aa2f7&show=followers,repos,stars,forks)
+
+<!-- Traffic line chart for one repository, last 90 days -->
+![Traffic](https://your-domain.example/api/graph?username=octocat&repo=Hello-World&period=90&chart=line&theme=midnight)
+
+<!-- Views milestone badge -->
+![Views milestone](https://your-domain.example/api/badge?username=octocat&type=milestone&theme=dracula)
+
+<!-- Weekly recap across all opted-in public repositories -->
+![Weekly recap](https://your-domain.example/api/weekly?username=octocat&theme=github-dark)
+
+<!-- Compare stars of three public repositories -->
+![Compare](https://your-domain.example/api/compare?username=octocat&repos=Hello-World,Spoon-Knife,linguist&metric=stars&theme=nord&title=Repository%20comparison)
+```
+
+## Endpoint-specific behavior
+
+### `/api/stats`
+
+Guest mode shows real public profile statistics from the GitHub API. If the owner has connected public analytics, the same card can also show lifetime views, daily uniques (sum) and clones. `layout=detailed` adds a bottom insights panel with the top repository, top language and Developer Impact Score; `layout=compact` shows three primary metrics; `layout=minimal` renders the minimal profile card.
+
+### `/api/repo`
+
+- If the repository has a connected, opted-in public snapshot, the card shows traffic metrics (views, daily uniques, clones, stars by default) plus stars, forks, watchers and open issues in the meta line.
+- Otherwise, if the repository is publicly visible on GitHub, the card shows real public repository statistics and clearly notes that traffic requires connected analytics.
+- Missing, private and un-opted-in repositories all return the same `404` notice card, so private repository existence is never revealed.
+
+### `/api/graph`
+
+Returns a line chart (default) or grouped bar chart (`chart=bar`). For long periods, bar charts automatically bucket days so every bar remains readable. The line chart plots views (filled) and clones (dashed). It reads daily points from the sanitized public snapshot.
+
+### `/api/growth`
+
+Compares the trailing `period` days against the preceding `period` calendar days for views and clones. If collection began inside the window, the footer marks the result as partial history. When the previous period has zero views and the current period is positive, the card shows **New** instead of dividing by zero.
+
+### `/api/top-repos`
+
+Defaults to `metric=views` when connected public analytics exist, otherwise `stars`. `views` and `clones` only rank opted-in connected repositories; `stars` and `forks` rank public GitHub repositories.
+
+### `/api/compare`
+
+Needs two to six repository names in `repos`. With no `metric`, traffic comparison is used only when **every** selected repository has a connected public snapshot; otherwise the comparison falls back to public stars. Explicit `metric=views` or `metric=clones` returns an explanatory card if any repository is not connected.
+
+### `/api/heatmap`
+
+With `mode=auto`, a single connected repository renders a calendar heatmap of daily views over the selected period; multiple repositories render an intensity grid (up to eight repositories × 12 time buckets). Cell tooltips include dates and counts in browsers that support SVG titles.
+
+### `/api/referrers` and `/api/popular`
+
+Both read the latest rolling 14-day snapshot collected from GitHub. Snapshots are replaced in place for each sync date and are never summed across dates, because GitHub's referrer and path counts are already 14-day aggregates.
+
+### `/api/languages`
+
+Uses the GitHub GraphQL API to aggregate bytes per language when `GITHUB_TOKEN` is configured (top public, non-fork repositories). Without a token it falls back to counting primary languages per public repository. The card subtitle states which source is in use.
+
+### `/api/badge`
+
+Badges are intrinsically sized and ignore `width` and `height`. Missing connected data renders a neutral badge reading **not connected**. With no `type`, badges default to `views`.
+
+### `/api/impact`
+
+Computes a transparent public-engagement score:
+
+```text
+raw   = 3 × stars + 5 × forks + 2 × followers + 1 × public repos
+score = round(100 × raw ÷ (raw + 250))
+```
+
+Tiers: Emerging (0–24), Builder (25–49), Maintainer (50–74), Luminary (75–100). The formula uses only public data and is printed on the card.
+
+### `/api/weekly`
+
+Compares the latest 7 calendar days of collected data with the previous 7 days for views, daily uniques (sum), clones and daily clone uniques (sum), and renders a small 7-day bar strip.

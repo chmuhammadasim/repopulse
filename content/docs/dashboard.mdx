@@ -1,0 +1,95 @@
+The dashboard at `/dashboard` is the private analytics workspace for signed-in GitHub users. It reads your own installations, repositories and traffic history through the Auth.js session; every query is scoped to your user ID.
+
+## Access and setup states
+
+- If the database or Auth.js OAuth App is not configured, `/dashboard` shows a **Connected mode isn't set up yet** panel explaining which environment variables are missing. Public cards and the generator work without these.
+- If you are not signed in, you are redirected to `/signin?callbackUrl=/dashboard`.
+- If the GitHub App is not configured, the dashboard still shows signed-in state and explains that traffic sync is unavailable until App credentials are added.
+
+## Overview page
+
+The overview (`/dashboard`) contains:
+
+- **Date range filter** — 7, 30, 90 or 365 days, applied through a `days` query parameter. All range totals, charts, growth calculations and rankings respect it.
+- **KPI cards** — lifetime views, lifetime clones, daily uniques (sum) and clone uniques (sum) for the selected range, each with period-over-period comparison. When the prior period has zero traffic, the card shows “New” or “—” instead of a misleading percentage.
+- **Growth note** — when collection began inside the selected range, a “Partial history” note explains that comparisons cover only collected days.
+- **Traffic chart** — daily views and clones across all your installations' repositories (Recharts area/bar chart).
+- **Top repositories** — the five repositories with the most views in the selected range, linking to repository detail pages.
+- **Traffic sources and popular content** — aggregated from the latest 14-day snapshots, with their snapshot dates shown.
+- **Sync health** — the latest global scheduled sync, recent job records for your installations, last sync timestamps, and recent sync log entries.
+- **CSV export** — downloads daily rows for every repository in the selected range (`GET /api/export?days=…`).
+
+<Callout type="info" title="Empty states are explicit">
+Before the first sync, connected repositories exist but all traffic totals are zero and the dashboard shows an empty state with a **Sync now** action. Private repositories appear only in your private dashboard; they can never be opted into public analytics.
+</Callout>
+
+## Repository detail
+
+Open any repository from the dashboard table (`/dashboard/repositories/:owner/:repo`):
+
+- Lifetime totals and collection start date
+- Range totals, previous-period totals and growth for views and clones
+- Full range chart with the same date filter
+- Stars, forks, watchers, open issues, language and last sync time
+- Latest referring sites and popular paths with snapshot dates
+- **Public analytics** toggle (disabled and explained for private repositories)
+- **Sync now** for this repository's installation
+- Recent sync logs for the repository
+- Links to open the repository on GitHub and preview related SVG endpoints
+- CSV export scoped to the repository
+
+## Sync now
+
+The **Sync now** button calls `POST /api/installations/:id/sync`. It:
+
+- requires a valid session and ownership of the installation;
+- verifies the same request origin (CSRF defense in depth);
+- is rate limited to six runs per minute per user;
+- returns `409` when a sync for that installation is already running;
+- is idempotent — safe to press repeatedly; daily upserts never double count.
+
+Manual sync uses the same batching rules as scheduled sync (`SYNC_MAX_REPOS_PER_RUN`, `SYNC_CONCURRENCY`). If you have more repositories than the batch size, run it again or let the scheduler pick up the least-recently-synced repositories.
+
+## Public analytics controls
+
+Connected repositories are **private by default**. On the repository detail page:
+
+- Toggling **Public analytics** on a public repository updates `isPublic = true` and immediately rebuilds its sanitized `PublicMetricSnapshot`. The README endpoints for your owner login can now render that repository's connected cards.
+- Toggling it off deletes the snapshot row immediately. Cards fall back to guest behavior or a “not connected” notice.
+- Private repositories show the toggle disabled with an explanation: “Private repositories can never be published in public cards.”
+- If GitHub reports that a previously public repository became private, the next sync disables public analytics and removes its snapshot automatically.
+- Every change is recorded in `AuditEvent`.
+
+## Saved components
+
+The generator's **Save to dashboard** button (or `/generator` → Save) stores a named preset through `POST /api/card-configs`. Presets include the endpoint and all query parameters, up to 50 per user. Manage them at `/dashboard/components`:
+
+- View each preset with a live SVG preview
+- Copy Markdown, HTML, or the direct URL (with your current deployment origin)
+- Rename or delete presets
+- Open a preset in the generator to adjust it
+
+Saving presets requires sign-in; embedding never does. `GET /api/card-configs` and `PATCH`/`DELETE /api/card-configs/:id` back the UI with ownership checks on every operation.
+
+## Settings
+
+`/dashboard/settings` contains:
+
+- **GitHub App installations** — account login, installation ID, repository count, suspension state, last sync, **Sync now** and **Disconnect**. If the App is configured, an **Add another installation** button opens GitHub's install flow. After connecting, repositories are discovered immediately.
+- **Default theme** — choose one of the 15 built-in themes; the generator uses it as the initial theme when you open `/generator` while signed in (`PUT /api/preferences`).
+- **Export data** — CSV download for 30, 90 or 365 days across all repositories.
+- **Danger zone** — delete account and all stored analytics.
+
+## Account deletion
+
+Deleting your account:
+
+1. attempts to uninstall each linked GitHub App installation on GitHub (best effort);
+2. deletes your installations, repositories, traffic history, snapshots, saved components, theme preferences and audit events;
+3. deletes your user record.
+
+Your Auth.js JWT cookie may remain in the browser until you sign out, but every dashboard API re-checks that the user record exists, so the stale cookie grants no access. Sign out after deletion to clear it.
+
+## Disconnecting an installation
+
+Disconnecting removes access and local history but does **not** delete your GitHub repositories or code. If GitHub's uninstall API call fails (for example, the App was already uninstalled or GitHub is unreachable), RepoPulse still deletes its local copy immediately and records whether the remote revoke succeeded in the audit log. Every card for that installation's repositories falls back to its guest or “not connected” state.

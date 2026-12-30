@@ -1,0 +1,57 @@
+/** Common GitHub language colors for the language distribution card. */
+export const LANGUAGE_COLORS: Record<string, string> = {
+  TypeScript: "#3178c6",
+  JavaScript: "#f1e05a",
+  Python: "#3572a5",
+  Java: "#b07219",
+  Go: "#00add8",
+  Rust: "#dea584",
+  C: "#555555",
+  "C++": "#f34b7d",
+  "C#": "#178600",
+  Ruby: "#701516",
+  PHP: "#4f5d95",
+  Swift: "#f05138",
+  Kotlin: "#a97bff",
+  Dart: "#00b4ab",
+  Shell: "#89e051",
+  HTML: "#e34c26",
+  CSS: "#663399",
+  SCSS: "#c6538c",
+  Vue: "#41b883",
+  Svelte: "#ff3e00",
+  Astro: "#ff5a03",
+  Lua: "#000080",
+  Zig: "#ec915c",
+  Elixir: "#6e4a7e",
+  Haskell: "#5e5086",
+  Scala: "#c22d40",
+  R: "#198ce7",
+  "Jupyter Notebook": "#da5b0b",
+  Dockerfile: "#384d54",
+  Makefile: "#427819",
+  Nix: "#7e7eff",
+  Perl: "#0298c3",
+  Objective_C: "#438eff",
+  Solidity: "#aa6746",
+  PowerShell: "#012456",
+  MDX: "#fcb32c",
+  Markdown: "#083fa1",
+};
+
+const FALLBACK_PALETTE = [
+  "#58a6ff",
+  "#bc8cff",
+  "#3fb950",
+  "#f0883e",
+  "#39c5cf",
+  "#f778ba",
+  "#d29922",
+  "#7ee787",
+  "#ff7b72",
+  "#79c0ff",
+];
+
+export function languageColor(name: string, index = 0): string {
+  return LANGUAGE_COLORS[name] ?? FALLBACK_PALETTE[index % FALLBACK_PALETTE.length]!;
+}
