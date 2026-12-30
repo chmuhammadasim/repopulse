@@ -113,6 +113,16 @@ export async function GET(request: NextRequest) {
     },
   });
 
+  // Mirror legacy ownership into the RBAC membership table so multi-admin
+  // organization dashboards work for both old and newly linked installations.
+  await db.installationMember
+    .upsert({
+      where: { installationId_userId: { installationId: record.id, userId: user.id } },
+      create: { installationId: record.id, userId: user.id, role: "OWNER" },
+      update: { role: "OWNER" },
+    })
+    .catch(() => undefined);
+
   let discovered = 0;
   try {
     discovered = await refreshInstallationRepositories(record.id);

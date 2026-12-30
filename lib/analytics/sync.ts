@@ -14,8 +14,10 @@ import {
   fetchTrafficReferrers,
   fetchTrafficViews,
   GitHubAppNotConfiguredError,
-  listInstallationRepos,
 } from "@/lib/github/app";
+import { discoverInstallationRepos } from "@/lib/github/discovery";
+import { archiveRepositorySnapshot } from "@/lib/archive/s3";
+import { failureTransition } from "@/lib/analytics/queue";
 import { GitHubApiError } from "@/lib/github/rest";
 import type {
   GitHubRepo,
@@ -45,7 +47,22 @@ export interface RepositorySyncResult {
   referrers: number;
   paths: number;
   publicSnapshot: boolean;
+  archived: boolean;
+  archiveKey?: string;
   error?: string;
+}
+
+export interface QueueReport {
+  jobId: string;
+  processed: number;
+  succeeded: number;
+  failed: number;
+  retrying: number;
+  deadLettered: number;
+  skipped: number;
+  errors: Array<{ repositoryId: string; fullName: string; error: string; deadLetter: boolean }>;
+  startedAt: string;
+  finishedAt: string;
 }
 
 export interface InstallationSyncResult {
@@ -346,7 +363,12 @@ async function discoverRepositories(
   installation: GitHubInstallation,
   jobId: string | null,
 ): Promise<GitHubRepo[]> {
-  const ghRepos = await listInstallationRepos(installation.installationId);
+  const discovery = await discoverInstallationRepos(
+    installation.installationId,
+    installation.accountLogin,
+    installation.accountType,
+  );
+  const ghRepos = discovery.repos;
   const keepIds: bigint[] = [];
   for (const gh of ghRepos) {
     keepIds.push(BigInt(gh.id));
@@ -382,7 +404,8 @@ async function discoverRepositories(
     jobId,
     installationId: installation.id,
     level: "info",
-    message: `Discovered ${ghRepos.length} repositories`,
+    message: `Discovered ${ghRepos.length} repositories via ${discovery.source}`,
+    context: { source: discovery.source },
   });
   return ghRepos;
 }
@@ -474,6 +497,33 @@ async function syncRepository(
 
     const snapshotPublic = repo.isPublic && !details.private && !meta.isPrivate;
     const refreshed = await refreshPublicSnapshot(repo.id, db).catch(() => false);
+    const archive = await archiveRepositorySnapshot(
+      {
+        repository: {
+          fullName: repo.fullName,
+          name: repo.name,
+          owner: meta.owner,
+          private: meta.isPrivate,
+          stars: meta.stars,
+          forks: meta.forks,
+          language: meta.language,
+        },
+        syncedAt: now.toISOString(),
+        traffic: points,
+        referrers: referrers.map((item) => ({
+          referrer: item.referrer,
+          count: toInt(item.count),
+          uniques: toInt(item.uniques),
+        })),
+        paths: paths.map((item) => ({
+          path: item.path,
+          title: item.title,
+          count: toInt(item.count),
+          uniques: toInt(item.uniques),
+        })),
+      },
+      { now },
+    );
 
     await writeLog(db, {
       jobId,
@@ -481,7 +531,12 @@ async function syncRepository(
       repositoryId: repo.id,
       level: "info",
       message: `Synced ${repo.fullName}: ${points.length} daily points`,
-      context: { days: points.length, referrers: referrers.length, paths: paths.length },
+      context: {
+        days: points.length,
+        referrers: referrers.length,
+        paths: paths.length,
+        archived: archive.archived,
+      },
     });
     return {
       repositoryId: repo.id,
@@ -491,6 +546,8 @@ async function syncRepository(
       referrers: referrers.length,
       paths: paths.length,
       publicSnapshot: snapshotPublic && refreshed,
+      archived: archive.archived,
+      ...(archive.key ? { archiveKey: archive.key } : {}),
     };
   } catch (error) {
     const message = safeError(error);
@@ -509,8 +566,87 @@ async function syncRepository(
       referrers: 0,
       paths: 0,
       publicSnapshot: false,
+      archived: false,
       error: message,
     };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Per-repository queue bookkeeping
+// ---------------------------------------------------------------------------
+
+async function recordTaskResult(
+  db: PrismaClient,
+  entry: {
+    installationId: string;
+    repositoryId: string;
+    jobId: string | null;
+    result: RepositorySyncResult;
+    now: Date;
+    maxAttempts: number;
+  },
+): Promise<void> {
+  try {
+    const existing = await db.syncTask.findUnique({
+      where: { repositoryId: entry.repositoryId },
+    });
+    const previousAttempts = existing?.attempts ?? 0;
+    if (entry.result.ok) {
+      await db.syncTask.upsert({
+        where: { repositoryId: entry.repositoryId },
+        create: {
+          installationId: entry.installationId,
+          repositoryId: entry.repositoryId,
+          jobId: entry.jobId,
+          status: "SUCCEEDED",
+          attempts: 1,
+          maxAttempts: entry.maxAttempts,
+          nextAttemptAt: entry.now,
+          startedAt: entry.now,
+          finishedAt: entry.now,
+        },
+        update: {
+          installationId: entry.installationId,
+          jobId: entry.jobId,
+          status: "SUCCEEDED",
+          attempts: previousAttempts + 1,
+          maxAttempts: entry.maxAttempts,
+          lastError: null,
+          nextAttemptAt: entry.now,
+          startedAt: entry.now,
+          finishedAt: entry.now,
+        },
+      });
+      return;
+    }
+    const transition = failureTransition(
+      previousAttempts,
+      entry.maxAttempts,
+      entry.result.error ?? "Sync failed",
+      entry.now,
+    );
+    const data = {
+      installationId: entry.installationId,
+      jobId: entry.jobId,
+      status: transition.status,
+      attempts: transition.attempts,
+      maxAttempts: entry.maxAttempts,
+      nextAttemptAt: transition.nextAttemptAt,
+      lastError: transition.lastError,
+      startedAt: entry.now,
+      finishedAt: entry.now,
+    };
+    await db.syncTask.upsert({
+      where: { repositoryId: entry.repositoryId },
+      create: { repositoryId: entry.repositoryId, ...data },
+      update: data,
+    });
+  } catch (error) {
+    console.warn(
+      "[sync] failed to record queue task:",
+      error instanceof Error ? error.name : "unknown",
+    );
   }
 }
 
@@ -518,7 +654,7 @@ async function syncInstallationInternal(
   db: PrismaClient,
   installation: GitHubInstallation,
   jobId: string,
-  options: { maxRepos: number; concurrency: number; now: Date },
+  options: { maxRepos: number; concurrency: number; now: Date; maxAttempts: number },
 ): Promise<InstallationSyncResult> {
   const base: InstallationSyncResult = {
     installationId: String(installation.installationId),
@@ -536,19 +672,64 @@ async function syncInstallationInternal(
   try {
     const ghRepos = await discoverRepositories(db, installation, jobId);
     const allRepos = await db.repository.findMany({ where: { installationId: installation.id } });
-    // Incremental batching: least-recently-synced repositories go first, and
-    // never-synced repositories are prioritized.
-    const ordered = [...allRepos].sort((a, b) => {
+    const tasks = await db.syncTask.findMany({ where: { installationId: installation.id } });
+    const taskByRepo = new Map(tasks.map((task) => [task.repositoryId, task]));
+    const dueRetries: Repository[] = [];
+    const freshRepos: Repository[] = [];
+    for (const repo of allRepos) {
+      const task = taskByRepo.get(repo.id);
+      if (task?.status === "DEAD_LETTER" || task?.status === "RUNNING") continue;
+      if (task && (task.status === "QUEUED" || task.status === "RETRYING")) {
+        if (task.nextAttemptAt.getTime() <= options.now.getTime()) dueRetries.push(repo);
+        continue;
+      }
+      freshRepos.push(repo);
+    }
+    // Due retries are attempted first; remaining repositories are prioritized
+    // least-recently-synced first (never-synced ones before everything else).
+    dueRetries.sort(
+      (a, b) =>
+        taskByRepo.get(a.id)!.nextAttemptAt.getTime() -
+          taskByRepo.get(b.id)!.nextAttemptAt.getTime() || a.name.localeCompare(b.name),
+    );
+    freshRepos.sort((a, b) => {
       const aTime = a.lastSyncedAt?.getTime() ?? -1;
       const bTime = b.lastSyncedAt?.getTime() ?? -1;
       return aTime - bTime || a.name.localeCompare(b.name);
     });
+    const ordered = [...dueRetries, ...freshRepos];
     const batch = ordered.slice(0, options.maxRepos);
-    const skipped = Math.max(0, ordered.length - batch.length);
+    const selectedIds = new Set(batch.map((repo) => repo.id));
+    const deferredFresh = freshRepos.filter((repo) => !selectedIds.has(repo.id));
+    if (deferredFresh.length > 0) {
+      await db.syncTask
+        .createMany({
+          data: deferredFresh.map((repo) => ({
+            installationId: installation.id,
+            repositoryId: repo.id,
+            status: "QUEUED",
+            attempts: 0,
+            maxAttempts: options.maxAttempts,
+            nextAttemptAt: options.now,
+          })),
+          skipDuplicates: true,
+        })
+        .catch(() => undefined);
+    }
+    const skipped = Math.max(0, allRepos.length - batch.length);
 
-    const results = await mapWithConcurrency(batch, options.concurrency, (repo) =>
-      syncRepository(db, installation, repo, jobId, options.now),
-    );
+    const results = await mapWithConcurrency(batch, options.concurrency, async (repo) => {
+      const result = await syncRepository(db, installation, repo, jobId, options.now);
+      await recordTaskResult(db, {
+        installationId: installation.id,
+        repositoryId: repo.id,
+        jobId,
+        result,
+        now: options.now,
+        maxAttempts: options.maxAttempts,
+      });
+      return result;
+    });
     const synced = results.filter((item) => item.ok);
     const failed = results.filter((item) => !item.ok);
     const totals: InstallationSyncResult = {
@@ -607,6 +788,7 @@ function syncSettings(overrides: { maxRepos?: number; concurrency?: number } = {
   return {
     maxRepos: overrides.maxRepos ?? getPositiveInt("SYNC_MAX_REPOS_PER_RUN", 50, 1, 500),
     concurrency: overrides.concurrency ?? getPositiveInt("SYNC_CONCURRENCY", 3, 1, 10),
+    maxAttempts: getPositiveInt("SYNC_MAX_ATTEMPTS", 3, 1, 10),
     now: new Date(),
   };
 }
@@ -661,6 +843,115 @@ export async function syncInstallationByRecordId(
       return { installations: [result], totals: summarize([result]) };
     },
   );
+}
+
+/**
+ * Process due per-repository queue tasks (new, retrying or manually requeued).
+ * Failed tasks are rescheduled with exponential backoff until they reach
+ * SYNC_MAX_ATTEMPTS and become DEAD_LETTER. Dead-letter tasks are never picked
+ * up automatically; they must be requeued explicitly.
+ */
+export async function processSyncQueue(
+  options: { maxTasks?: number; now?: Date } = {},
+): Promise<QueueReport> {
+  if (!isDatabaseConfigured()) throw new Error("Database is not configured");
+  if (!isGitHubAppConfigured()) throw new GitHubAppNotConfiguredError();
+  const db = getDb();
+  const maxTasks = options.maxTasks ?? getPositiveInt("SYNC_QUEUE_BATCH", 25, 1, 200);
+  const maxAttempts = getPositiveInt("SYNC_MAX_ATTEMPTS", 3, 1, 10);
+  const now = options.now ?? new Date();
+  const job = await acquireJob(db, "queue-sync", "sync:queue", null);
+  const startedAt = job.startedAt.toISOString();
+  try {
+    const due = await db.syncTask.findMany({
+      where: { status: { in: ["QUEUED", "RETRYING"] }, nextAttemptAt: { lte: now } },
+      include: { repository: { include: { installation: true } } },
+      orderBy: [{ nextAttemptAt: "asc" }, { updatedAt: "asc" }],
+      take: maxTasks,
+    });
+    let succeeded = 0;
+    let failed = 0;
+    let retrying = 0;
+    let deadLettered = 0;
+    let skipped = 0;
+    const errors: QueueReport["errors"] = [];
+    for (const task of due) {
+      const repo = task.repository;
+      const installation = repo?.installation;
+      if (!repo || !installation || installation.suspendedAt) {
+        skipped += 1;
+        continue;
+      }
+      const result = await syncRepository(db, installation, repo, job.id, now);
+      await recordTaskResult(db, {
+        installationId: installation.id,
+        repositoryId: repo.id,
+        jobId: job.id,
+        result,
+        now: new Date(),
+        maxAttempts,
+      });
+      if (result.ok) {
+        succeeded += 1;
+        continue;
+      }
+      failed += 1;
+      const latest = await db.syncTask
+        .findUnique({ where: { repositoryId: repo.id }, select: { status: true } })
+        .catch(() => null);
+      const deadLetter = latest?.status === "DEAD_LETTER";
+      if (deadLetter) deadLettered += 1;
+      else retrying += 1;
+      errors.push({
+        repositoryId: repo.id,
+        fullName: repo.fullName,
+        error: result.error ?? "Sync failed",
+        deadLetter,
+      });
+    }
+    const processed = succeeded + failed;
+    const status: SyncReport["status"] =
+      failed === 0 ? "SUCCESS" : succeeded > 0 ? "PARTIAL" : "FAILED";
+    await db.syncJob.update({
+      where: { id: job.id },
+      data: {
+        status,
+        finishedAt: new Date(),
+        lockKey: null,
+        stats: {
+          processed,
+          succeeded,
+          failed,
+          retrying,
+          deadLettered,
+          skipped,
+        } as unknown as Prisma.InputJsonValue,
+        error: failed > 0 ? `${failed} queued repositories failed` : null,
+      },
+    });
+    return {
+      jobId: job.id,
+      processed,
+      succeeded,
+      failed,
+      retrying,
+      deadLettered,
+      skipped,
+      errors,
+      startedAt,
+      finishedAt: new Date().toISOString(),
+    };
+  } catch (error) {
+    const message = safeError(error);
+    await db.syncJob
+      .update({
+        where: { id: job.id },
+        data: { status: "FAILED", finishedAt: new Date(), lockKey: null, error: message },
+      })
+      .catch(() => undefined);
+    await writeLog(db, { jobId: job.id, level: "error", message: `Queue sync failed: ${message}` });
+    throw error;
+  }
 }
 
 /**

@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
-import { syncAllInstallations, SyncLockError } from "@/lib/analytics/sync";
+import { processSyncQueue, syncAllInstallations, SyncLockError } from "@/lib/analytics/sync";
 import { isDatabaseConfigured } from "@/lib/db";
 import { env, isGitHubAppConfigured } from "@/lib/env";
 import { GitHubAppNotConfiguredError } from "@/lib/github/app";
@@ -44,7 +44,11 @@ async function runSync(request: NextRequest): Promise<NextResponse> {
   }
   try {
     const report = await syncAllInstallations();
-    return json({ ok: report.status !== "FAILED", report }, report.status === "FAILED" ? 500 : 200);
+    const queue = await processSyncQueue();
+    return json(
+      { ok: report.status !== "FAILED", report, queue },
+      report.status === "FAILED" ? 500 : 200,
+    );
   } catch (error) {
     if (error instanceof SyncLockError) {
       return json({ error: "A sync job is already running", code: "sync_locked" }, 409);

@@ -64,7 +64,7 @@ export default async function GeneratorPage({
               Build your README card.
             </h1>
             <p className="mt-3 text-[15px] leading-relaxed text-slate-400">
-              Configure any of the 20 components, preview the real SVG endpoint live and copy
+              Configure any of the 28 components, preview the real SVG endpoint live and copy
               Markdown, HTML or the direct image URL. No login required to embed.
             </p>
           </div>

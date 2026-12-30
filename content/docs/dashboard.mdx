@@ -1,4 +1,4 @@
-The dashboard at `/dashboard` is the private analytics workspace for signed-in GitHub users. It reads your own installations, repositories and traffic history through the Auth.js session; every query is scoped to your user ID.
+The dashboard at `/dashboard` is the private analytics workspace for signed-in GitHub users. It reads installations, repositories and traffic history through the Auth.js session; every query is scoped to installations you own or belong to through role-based access control.
 
 ## Access and setup states
 
@@ -17,7 +17,18 @@ The overview (`/dashboard`) contains:
 - **Top repositories** — the five repositories with the most views in the selected range, linking to repository detail pages.
 - **Traffic sources and popular content** — aggregated from the latest 14-day snapshots, with their snapshot dates shown.
 - **Sync health** — the latest global scheduled sync, recent job records for your installations, last sync timestamps, and recent sync log entries.
+- **Organizations** — `/dashboard/organizations` shows organization installations with lifetime and 30-day traffic, sync queue health, member management and dead-letter queue controls.
 - **CSV export** — downloads daily rows for every repository in the selected range (`GET /api/export?days=…`).
+
+## Roles and members
+
+Each installation has one or more members with a role:
+
+- **OWNER** — full control: sync, public analytics toggles, queue management, member management, ownership grants and disconnect.
+- **ADMIN** — sync, public analytics toggles and queue management; can add viewers, update or remove viewers, and promote a viewer to ADMIN, but cannot create, change or remove owners or existing admins.
+- **VIEWER** — read-only access to dashboards and repo details; sync, privacy toggles, queue and member actions are hidden and rejected by the API.
+
+Members are added by GitHub login from the Organizations page. The person must have signed in to RepoPulse at least once so their account exists. The last owner of an installation cannot be removed or demoted. Member changes are recorded as audit events.
 
 <Callout type="info" title="Empty states are explicit">
 Before the first sync, connected repositories exist but all traffic totals are zero and the dashboard shows an empty state with a **Sync now** action. Private repositories appear only in your private dashboard; they can never be opted into public analytics.
@@ -42,13 +53,15 @@ Open any repository from the dashboard table (`/dashboard/repositories/:owner/:r
 
 The **Sync now** button calls `POST /api/installations/:id/sync`. It:
 
-- requires a valid session and ownership of the installation;
+- requires a valid session and the `sync` capability (OWNER or ADMIN);
 - verifies the same request origin (CSRF defense in depth);
 - is rate limited to six runs per minute per user;
 - returns `409` when a sync for that installation is already running;
 - is idempotent — safe to press repeatedly; daily upserts never double count.
 
-Manual sync uses the same batching rules as scheduled sync (`SYNC_MAX_REPOS_PER_RUN`, `SYNC_CONCURRENCY`). If you have more repositories than the batch size, run it again or let the scheduler pick up the least-recently-synced repositories.
+Manual sync uses the same batching rules as scheduled sync (`SYNC_MAX_REPOS_PER_RUN`, `SYNC_CONCURRENCY`). Repositories that fail are tracked in `SyncTask` records and retried with exponential backoff (`SYNC_MAX_ATTEMPTS`, default 3). Tasks that exhaust retries become `DEAD_LETTER` and are shown on the Organizations page where OWNER/ADMIN users can retry one task or all dead letters. Each sync run and cron call also drains due queue tasks in batches (`SYNC_QUEUE_BATCH`, default 25). If you have more repositories than the batch size, run it again or let the scheduler pick up the least-recently-synced repositories.
+
+When `ARCHIVE_S3_*` variables are configured, each repository sync also uploads a best-effort JSON snapshot to the configured S3-compatible bucket at `prefix/owner/repo/YYYY-MM-DD.json`. Archive failures are logged but never fail the sync.
 
 ## Public analytics controls
 
@@ -75,8 +88,9 @@ Saving presets requires sign-in; embedding never does. `GET /api/card-configs` a
 
 `/dashboard/settings` contains:
 
-- **GitHub App installations** — account login, installation ID, repository count, suspension state, last sync, **Sync now** and **Disconnect**. If the App is configured, an **Add another installation** button opens GitHub's install flow. After connecting, repositories are discovered immediately.
+- **GitHub App installations** — account login, role badge, member count, installation ID, repository count, suspension state, last sync, **Sync now** (OWNER/ADMIN) and **Disconnect** (OWNER). If the App is configured, an **Add another installation** button opens GitHub's install flow. After connecting, repositories are discovered immediately.
 - **Default theme** — choose one of the 15 built-in themes; the generator uses it as the initial theme when you open `/generator` while signed in (`PUT /api/preferences`).
+- **API keys** — create read-only bearer keys for `/api/v1` (up to 10 active), copy the token once at creation, see last-used timestamps and revoke keys immediately. Only a SHA-256 hash is stored.
 - **Export data** — CSV download for 30, 90 or 365 days across all repositories.
 - **Danger zone** — delete account and all stored analytics.
 

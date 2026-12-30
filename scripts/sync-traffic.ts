@@ -60,13 +60,15 @@ async function main() {
     return 1;
   }
 
-  const { syncAllInstallations, SyncLockError } = await import("../lib/analytics/sync");
+  const { processSyncQueue, syncAllInstallations, SyncLockError } =
+    await import("../lib/analytics/sync");
   const started = Date.now();
   try {
     const report = await syncAllInstallations({
       maxRepos: args.maxRepos,
       concurrency: args.concurrency,
     });
+    const queue = await processSyncQueue();
     console.log(
       `[sync] job ${report.jobId} finished with status ${report.status} in ${Math.round((Date.now() - started) / 1000)}s`,
     );
@@ -77,6 +79,9 @@ async function main() {
     }
     console.log(
       `[sync] totals: ${report.totals.repositoriesSynced} synced, ${report.totals.repositoriesFailed} failed, ${report.totals.repositoriesSkipped} deferred, ${report.totals.daysUpserted} daily points upserted`,
+    );
+    console.log(
+      `[queue] ${queue.processed} due tasks processed: ${queue.succeeded} succeeded, ${queue.failed} failed (${queue.retrying} retrying, ${queue.deadLettered} dead-letter)`,
     );
     return report.status === "FAILED" ? 1 : 0;
   } catch (error) {

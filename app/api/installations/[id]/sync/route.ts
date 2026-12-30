@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
 import { syncInstallationByRecordId, SyncLockError } from "@/lib/analytics/sync";
+import { can, getInstallationRole } from "@/lib/access";
 import { requireApiUser } from "@/lib/api-auth";
 import { getDb } from "@/lib/db";
 import { GitHubAppNotConfiguredError } from "@/lib/github/app";
@@ -28,11 +29,17 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
   if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) return jsonError("Installation not found", 404);
 
   try {
-    const installation = await getDb().gitHubInstallation.findFirst({
-      where: { id, userId: authz.userId },
+    const db = getDb();
+    const installation = await db.gitHubInstallation.findUnique({
+      where: { id },
       select: { id: true, suspendedAt: true },
     });
     if (!installation) return jsonError("Installation not found", 404);
+    const role = await getInstallationRole(db, authz.userId, installation.id);
+    if (!role) return jsonError("Installation not found", 404);
+    if (!can(role, "sync")) {
+      return jsonError("Viewer access cannot trigger a sync", 403);
+    }
     if (installation.suspendedAt) {
       return jsonError("This installation is suspended on GitHub", 409);
     }

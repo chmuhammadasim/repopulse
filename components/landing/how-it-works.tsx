@@ -8,7 +8,7 @@ const steps = [
   {
     icon: MousePointerClick,
     title: "Pick a component and theme",
-    body: "Enter your GitHub username, choose one of 20 components, tune colors and layout, and watch the real SVG update live.",
+    body: "Enter your GitHub username, choose one of 28 components, tune colors and layout, and watch the real SVG update live.",
     code: "/api/stats?username=you&theme=github-dark",
   },
   {

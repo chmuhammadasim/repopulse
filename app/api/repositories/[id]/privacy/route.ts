@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { NextRequest } from "next/server";
 import { refreshPublicSnapshot, SNAPSHOT_KIND } from "@/lib/analytics/snapshot";
+import { can, getInstallationRole } from "@/lib/access";
 import { requireApiUser } from "@/lib/api-auth";
 import { getDb } from "@/lib/db";
 import { jsonError, jsonOk, readJsonBody, requireSameOriginJson } from "@/lib/security/http";
@@ -32,10 +33,15 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
   try {
     const db = getDb();
     const repo = await db.repository.findFirst({
-      where: { id, installation: { userId: authz.userId } },
-      select: { id: true, isPrivate: true, isPublic: true, fullName: true },
+      where: { id },
+      select: { id: true, installationId: true, isPrivate: true, isPublic: true, fullName: true },
     });
     if (!repo) return jsonError("Repository not found", 404);
+    const role = await getInstallationRole(db, authz.userId, repo.installationId);
+    if (!role) return jsonError("Repository not found", 404);
+    if (!can(role, "manageRepositories")) {
+      return jsonError("Viewer access cannot change public analytics", 403);
+    }
 
     const wantsPublic = parsed.data.isPublic;
     if (wantsPublic && repo.isPrivate) {

@@ -1,5 +1,5 @@
 import type { CardParams } from "@/lib/params";
-import { formatNumber, truncateText } from "@/lib/format";
+import { formatNumber, isRtlLocale, truncateText } from "@/lib/format";
 import { mixHex, resolveTheme, withAlpha, type Theme } from "@/lib/themes";
 
 export { withAlpha };
@@ -54,6 +54,8 @@ export interface RenderOptions {
   style: CardParams["style"];
   label?: string;
   mode: CardParams["mode"];
+  year?: number;
+  url?: string;
 }
 
 export function escapeXml(value: unknown): string {
@@ -99,6 +101,8 @@ export function resolveOptions(params: CardParams): RenderOptions {
     style: params.style,
     label: params.label,
     mode: params.mode,
+    year: params.year,
+    url: params.url,
   };
 }
 
@@ -271,6 +275,61 @@ export interface FrameOptions {
   defs?: string;
 }
 
+const KEEP_MARKER = /<!--rp-keep-->([\s\S]*?)<!--\/rp-keep-->/g;
+
+function unmirrorTextElement(element: string): string {
+  if (!element.startsWith("<text")) return element;
+  const attrs = element.slice(0, element.indexOf(">") + 1);
+  const xMatch = /\sx="(-?[\d.]+)"/.exec(attrs);
+  if (!xMatch) return element;
+  const x = Number(xMatch[1]);
+  const size = Number(/\sfont-size="([\d.]+)"/.exec(attrs)?.[1] ?? 12);
+  const anchor = /\stext-anchor="(start|middle|end)"/.exec(attrs)?.[1] ?? "start";
+  const mono = /font-family="[^"]*mono/i.test(attrs);
+  const content = element
+    .slice(element.indexOf(">") + 1, element.lastIndexOf("</text>"))
+    .replace(/&(?:amp|lt|gt|quot|apos);/g, "x");
+  const width = Math.max(1, content.length) * size * (mono ? 0.61 : 0.56);
+  const center = anchor === "middle" ? x : anchor === "end" ? x - width / 2 : x + width / 2;
+  const mirrorTransform = `translate(${n(center * 2)} 0) scale(-1 1)`;
+  if (/\stransform="/.test(attrs)) {
+    return element.replace(
+      /<text([^>]*?)\stransform="([^"]*)"([^>]*?)>/,
+      `<text$1 transform="${mirrorTransform} $2"$3>`,
+    );
+  }
+  return element.replace(/<text([^>]*?)>/, `<text$1 transform="${mirrorTransform}">`);
+}
+
+/**
+ * Mirror card layout for right-to-left locales. Every text node gets an
+ * equal-and-opposite transform around its own visual centre so glyphs stay
+ * upright and readable. Content wrapped in keep markers (QR codes, embedded
+ * code) is left untouched.
+ */
+export function mirrorBodyForRtl(body: string, width: number): string {
+  const parts: string[] = [];
+  let lastIndex = 0;
+  for (const match of body.matchAll(KEEP_MARKER)) {
+    const index = match.index ?? 0;
+    const segment = body.slice(lastIndex, index);
+    if (segment) {
+      parts.push(
+        `<g transform="translate(${n(width)} 0) scale(-1 1)">${segment.replace(/<text\b[\s\S]*?<\/text>/g, unmirrorTextElement)}</g>`,
+      );
+    }
+    parts.push(`<g>${match[1]}</g>`);
+    lastIndex = index + match[0].length;
+  }
+  const tail = body.slice(lastIndex);
+  if (tail) {
+    parts.push(
+      `<g transform="translate(${n(width)} 0) scale(-1 1)">${tail.replace(/<text\b[\s\S]*?<\/text>/g, unmirrorTextElement)}</g>`,
+    );
+  }
+  return parts.join("");
+}
+
 /** Wrap card body in a themed SVG root with background glow and optional CSS animation. */
 export function frame(o: RenderOptions, options: FrameOptions): string {
   const { width, height, label, body, defs = "" } = options;
@@ -279,6 +338,9 @@ export function frame(o: RenderOptions, options: FrameOptions): string {
   const stroke = o.hideBorder ? "none" : theme.border;
   const glowOpacity = theme.dark ? 0.14 : 0.08;
   const safeLabel = escapeXml(label);
+  const content = isRtlLocale(o.locale)
+    ? mirrorBodyForRtl(body, width)
+    : body.replace(KEEP_MARKER, "$1");
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${n(width)}" height="${n(height)}" viewBox="0 0 ${n(width)} ${n(height)}" role="img" aria-label="${safeLabel}" fill="none">
 <defs>
 <radialGradient id="rpGlow" cx="10%" cy="0%" r="95%"><stop offset="0%" stop-color="${escapeXml(theme.title)}" stop-opacity="${glowOpacity}"/><stop offset="55%" stop-color="${escapeXml(theme.title)}" stop-opacity="0"/></radialGradient>
@@ -288,7 +350,7 @@ ${defs}
 ${animationStyle(o)}
 <rect x="0.5" y="0.5" width="${n(width - 1)}" height="${n(height - 1)}" rx="${n(radius)}" fill="${escapeXml(theme.background)}" stroke="${escapeXml(stroke)}" stroke-width="${o.hideBorder ? 0 : 1}"/>
 <rect x="0.5" y="0.5" width="${n(width - 1)}" height="${n(height - 1)}" rx="${n(radius)}" fill="url(#rpGlow)"/>
-${body}
+${content}
 </svg>`;
 }
 

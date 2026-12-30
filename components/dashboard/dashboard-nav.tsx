@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Blocks, LayoutDashboard, Settings } from "lucide-react";
+import { Blocks, Building2, LayoutDashboard, Settings } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const items = [
   { href: "/dashboard", label: "Overview", icon: LayoutDashboard, exact: true },
+  { href: "/dashboard/organizations", label: "Organizations", icon: Building2, exact: false },
   { href: "/dashboard/components", label: "Components", icon: Blocks, exact: false },
   { href: "/dashboard/settings", label: "Settings", icon: Settings, exact: false },
 ];

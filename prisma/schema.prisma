@@ -29,9 +29,46 @@ model User {
   accounts        Account[]
   sessions        Session[]
   installations   GitHubInstallation[]
+  memberships     InstallationMember[]
+  apiKeys         ApiKey[]
   cardConfigs     CardConfiguration[]
   themePreference ThemePreference?
   auditEvents     AuditEvent[]
+}
+
+// Role-based access to an installation: OWNER, ADMIN or VIEWER. The legacy
+// GitHubInstallation.userId remains the original owner for backwards
+// compatibility and is mirrored here as an OWNER membership.
+model InstallationMember {
+  id             String   @id @default(cuid())
+  installationId String
+  userId         String
+  role           String   @default("VIEWER")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  installation GitHubInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+  user         User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([installationId, userId])
+  @@index([userId])
+}
+
+// Per-user API keys for the public JSON API. Only a SHA-256 hash and a short
+// lookup prefix are stored; the raw key is shown once at creation time.
+model ApiKey {
+  id         String    @id @default(cuid())
+  userId     String
+  name       String
+  prefix     String    @unique
+  keyHash    String    @unique
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 model Account {
@@ -88,10 +125,12 @@ model GitHubInstallation {
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
-  user         User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+  user         User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
+  members      InstallationMember[]
   repositories Repository[]
   syncJobs     SyncJob[]
   syncLogs     SyncLog[]
+  syncTasks    SyncTask[]
   auditEvents  AuditEvent[]
 
   @@index([userId])
@@ -132,6 +171,7 @@ model Repository {
   popularPathSnapshots PopularPathSnapshot[]
   publicSnapshots      PublicMetricSnapshot[]
   syncLogs             SyncLog[]
+  syncTask             SyncTask?
 
   @@unique([owner, name])
   @@index([installationId])
@@ -251,6 +291,30 @@ model SyncJob {
 
   @@index([status])
   @@index([startedAt])
+  @@index([installationId])
+}
+
+// Per-repository background sync queue. Each repository has at most one task
+// row tracking its latest run, retry schedule and dead-letter state.
+model SyncTask {
+  id             String    @id @default(cuid())
+  installationId String
+  repositoryId   String    @unique
+  jobId          String?
+  status         String    @default("QUEUED")
+  attempts       Int       @default(0)
+  maxAttempts    Int       @default(3)
+  nextAttemptAt  DateTime  @default(now())
+  lastError      String?   @db.Text
+  startedAt      DateTime?
+  finishedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  installation GitHubInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+  repository   Repository         @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+
+  @@index([status, nextAttemptAt])
   @@index([installationId])
 }
 

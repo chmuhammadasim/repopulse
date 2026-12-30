@@ -1,5 +1,33 @@
-export const LOCALES = ["en", "es", "fr", "de", "pt", "hi", "ja", "zh"] as const;
+export const LOCALES = [
+  "en",
+  "es",
+  "fr",
+  "de",
+  "pt",
+  "hi",
+  "ja",
+  "zh",
+  "ar",
+  "ru",
+  "ko",
+  "tr",
+] as const;
 export type Locale = (typeof LOCALES)[number];
+
+export const LOCALE_LABELS: Record<Locale, string> = {
+  en: "English",
+  es: "Español",
+  fr: "Français",
+  de: "Deutsch",
+  pt: "Português",
+  hi: "हिन्दी",
+  ja: "日本語",
+  zh: "简体中文",
+  ar: "العربية",
+  ru: "Русский",
+  ko: "한국어",
+  tr: "Türkçe",
+};
 
 export const LOCALE_TAGS: Record<Locale, string> = {
   en: "en-US",
@@ -10,10 +38,27 @@ export const LOCALE_TAGS: Record<Locale, string> = {
   hi: "hi-IN",
   ja: "ja-JP",
   zh: "zh-CN",
+  ar: "ar-EG",
+  ru: "ru-RU",
+  ko: "ko-KR",
+  tr: "tr-TR",
 };
+
+export const RTL_LOCALES = ["ar", "he", "fa", "ur"] as const;
 
 export function isLocale(value: string): value is Locale {
   return (LOCALES as readonly string[]).includes(value);
+}
+
+/** Whether a normalized or raw locale tag should render right-to-left. */
+export function isRtlLocale(locale: string | undefined | null): boolean {
+  if (!locale) return false;
+  const base = locale.trim().toLowerCase().split("-")[0] ?? "";
+  return (RTL_LOCALES as readonly string[]).includes(base);
+}
+
+export function localeDirection(locale: string | undefined | null): "ltr" | "rtl" {
+  return isRtlLocale(locale) ? "rtl" : "ltr";
 }
 
 export function localeTag(locale: string): string {

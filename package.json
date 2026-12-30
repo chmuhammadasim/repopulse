@@ -26,6 +26,7 @@
     "db:studio": "prisma studio",
     "db:seed": "tsx prisma/seed.ts",
     "sync": "tsx scripts/sync-traffic.ts",
+    "visual:matrix": "tsx scripts/visual-matrix.ts",
     "check": "npm run typecheck && npm run lint && npm run test"
   },
   "prisma": {
@@ -49,6 +50,7 @@
     "next": "16.5.3",
     "next-auth": "5.0.0-beta.32",
     "next-mdx-remote": "^6.0.0",
+    "qrcode": "^1.5.4",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "recharts": "^3.11.3",
@@ -61,6 +63,7 @@
     "@playwright/test": "^1.66.1",
     "@tailwindcss/postcss": "4.3.5",
     "@types/node": "^24.0.0",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "eslint": "9.39.5",

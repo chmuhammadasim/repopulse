@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { can, getInstallationRole } from "@/lib/access";
 import { requireApiUser } from "@/lib/api-auth";
 import { getDb } from "@/lib/db";
 import { isGitHubAppConfigured } from "@/lib/env";
@@ -27,10 +28,15 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
   }
   const db = getDb();
   const installation = await db.gitHubInstallation.findFirst({
-    where: { id, userId: authz.userId },
+    where: { id },
   });
   if (!installation) {
     return jsonError("Installation not found", 404);
+  }
+  const role = await getInstallationRole(db, authz.userId, installation.id);
+  if (!role) return jsonError("Installation not found", 404);
+  if (!can(role, "disconnect")) {
+    return jsonError("Only an installation owner can disconnect it", 403);
   }
 
   let remoteRevoked = false;

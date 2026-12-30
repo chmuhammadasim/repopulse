@@ -1,4 +1,4 @@
-RepoPulse ships 20 embeddable SVG components. Every endpoint returns `image/svg+xml; charset=utf-8` and is designed to stay legible inside GitHub's constrained README renderer.
+RepoPulse ships 28 embeddable SVG components. Every endpoint returns `image/svg+xml; charset=utf-8` and is designed to stay legible inside GitHub's constrained README renderer. Cards support 12 locales including right-to-left Arabic, which mirrors layouts while keeping text and QR modules upright.
 
 ## Component reference
 
@@ -24,6 +24,14 @@ RepoPulse ships 20 embeddable SVG components. Every endpoint returns `image/svg+
 | 18 | Developer impact card | `/api/impact` | Guest | None |
 | 19 | Minimal profile card | `/api/profile` or `/api/stats?layout=minimal` | Guest | None |
 | 20 | Detailed analytics card | `/api/stats?layout=detailed` | Guest + connected | None |
+| 21 | Trending repositories | `/api/trending` | Guest + connected | None |
+| 22 | Most cloned | `/api/most-cloned` | Connected | Optional |
+| 23 | Hidden gems | `/api/hidden-gems` | Connected | Optional |
+| 24 | Year in review | `/api/year-review` | Connected | Optional |
+| 25 | Activity streak | `/api/streak` | Connected | Optional |
+| 26 | Repository discovery score | `/api/discovery` | Guest | Optional |
+| 27 | QR code card | `/api/qr` | Public utility | None |
+| 28 | Portfolio card | `/api/portfolio` | Guest + connected | None |
 
 `/api/traffic` is also available as a dedicated overall-traffic endpoint (equivalent to `/api/repo` without a repository).
 
@@ -53,7 +61,9 @@ All endpoints share one validated parameter set. Unknown parameters are ignored;
 | `text_color` | 6-digit hex | theme text | Primary values and labels |
 | `border_color` | 6-digit hex | theme border | Outer border stroke |
 | `border_radius` | `0`–`32` | `12` | Pixels |
-| `locale` | `en`, `es`, `fr`, `de`, `pt`, `hi`, `ja`, `zh` | `en` | Localizes labels, dates and number formatting |
+| `year` | `2000`–`2100` | current UTC year | `/api/year-review` only |
+| `url` | `http`/`https` URL up to 500 chars | profile/repo URL | `/api/qr` target override |
+| `locale` | `en`, `es`, `fr`, `de`, `pt`, `hi`, `ja`, `zh`, `ar`, `ru`, `ko`, `tr` | `en` | Localizes labels, dates and number formatting; `ar` renders right-to-left |
 | `animation` | `true` / `false` | `false` | Subtle CSS-only fade; respects `prefers-reduced-motion` |
 | `icon` | `true` / `false` | `true` | Brand mark and metric icons |
 | `width` | `280`–`960` | natural | Pixels; ignored by badges. Layouts reflow to the width |
@@ -156,3 +166,35 @@ Tiers: Emerging (0–24), Builder (25–49), Maintainer (50–74), Luminary (75�
 ### `/api/weekly`
 
 Compares the latest 7 calendar days of collected data with the previous 7 days for views, daily uniques (sum), clones and daily clone uniques (sum), and renders a small 7-day bar strip.
+
+### `/api/trending`
+
+Ranks repositories by views in the latest 14 collected days compared with the prior 14 days, with a sparkline per repository. When no connected public snapshots exist it falls back to public non-fork, non-archived repositories ranked by stars, forks and recent pushes, and labels the source honestly.
+
+### `/api/most-cloned`
+
+Ranks repositories by lifetime clones and shows unique cloners (summed daily), share of total clones and clones in the last 30 days.
+
+### `/api/hidden-gems`
+
+Highlights opted-in repositories with at most 100 stars whose lifetime views are high relative to their star count, exposing the views-per-star ratio.
+
+### `/api/year-review`
+
+Aggregates one calendar year (default current UTC year) into 12 monthly bars, total views and clones, best month, busiest day, longest streak and top repository. Years with no collected data render an honest empty state.
+
+### `/api/streak`
+
+Shows current and longest consecutive-day streaks with at least one view, active days, and a 14-day activity strip. It is based on collected daily history only.
+
+### `/api/discovery`
+
+Computes a transparent 0–100 score from public repository metadata: description (20), homepage/demo (15), stars (20), forks (10), primary language (10), freshness (15) and open-issue balance (10). With `repo` it scores that repository; without it scores the user's best non-fork repository and shows a top-three leaderboard.
+
+### `/api/qr`
+
+Generates the QR matrix locally with the `qrcode` package — no external image or QR service is contacted. It encodes `username`, `username/repo` or a validated `url` query parameter. The module matrix is excluded from RTL mirroring and remains scannable.
+
+### `/api/portfolio`
+
+A recruiter-friendly profile card combining public identity, top non-fork projects, language distribution and connected lifetime traffic when public snapshots exist. Connected mode labels traffic metrics; guest mode omits them rather than inventing numbers.

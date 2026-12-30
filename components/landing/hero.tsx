@@ -77,7 +77,7 @@ export function Hero({ baseUrl }: { baseUrl: string }) {
             <ul className="mt-7 flex flex-wrap gap-x-5 gap-y-2 text-[13px] text-slate-400">
               {[
                 "No deployment required",
-                "20 embeddable components",
+                "28 embeddable components",
                 "15 themes",
                 "MIT licensed",
               ].map((item) => (

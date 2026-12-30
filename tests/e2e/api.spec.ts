@@ -74,6 +74,35 @@ test.describe("public SVG API", () => {
     expect(healthBody.checks).toBeTruthy();
   });
 
+  test("serves new card endpoints and protects v1/member APIs", async ({ request }) => {
+    const qr = await request.get("/api/qr?username=octocat&locale=ar&theme=github-dark");
+    expect(qr.status()).toBe(200);
+    expect(qr.headers()["content-type"]).toContain("image/svg+xml");
+    const qrBody = await qr.text();
+    expect(qrBody).toContain("scale(-1 1)");
+    expect(qrBody).not.toContain("rp-keep");
+
+    const discovery = await request.get("/api/discovery?username=octocat&theme=github-dark");
+    expect(discovery.status()).toBe(200);
+    const discoveryBody = await discovery.text();
+    expect(discoveryBody.startsWith("<svg")).toBe(true);
+    expect(discoveryBody).toMatch(/octocat|rate limit|Temporarily unavailable/i);
+
+    const trending = await request.get("/api/trending?username=octocat&theme=github-dark");
+    expect(trending.status()).toBe(200);
+    expect((await trending.text()).startsWith("<svg")).toBe(true);
+
+    const invalidYear = await request.get("/api/year-review?username=octocat&year=1999");
+    expect(invalidYear.status()).toBe(400);
+
+    const v1 = await request.get("/api/v1/me");
+    expect([401, 503]).toContain(v1.status());
+    const keys = await request.get("/api/api-keys");
+    expect([401, 503]).toContain(keys.status());
+    const members = await request.get("/api/installations/not-a-real-id/members");
+    expect([401, 404, 503]).toContain(members.status());
+  });
+
   test("protects operational and dashboard endpoints", async ({ request }) => {
     const cron = await request.post("/api/cron/sync");
     expect([401, 503]).toContain(cron.status());

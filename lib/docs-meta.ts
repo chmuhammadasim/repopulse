@@ -17,7 +17,7 @@ export const DOCS: DocMeta[] = [
   {
     slug: "components",
     title: "Components & endpoints",
-    description: "All 20 embeddable components, their endpoints and every query parameter.",
+    description: "All 28 embeddable components, their endpoints and every query parameter.",
     section: "Getting started",
     order: 2,
   },

@@ -31,7 +31,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { COMPONENTS, getComponent } from "@/lib/components-registry";
-import { LOCALES, localeTag } from "@/lib/format";
+import { LOCALES, LOCALE_LABELS } from "@/lib/format";
 import type { Layout, ShowMetric } from "@/lib/params";
 import { SHOW_METRICS } from "@/lib/params";
 import { getTheme, resolveThemeId, THEMES } from "@/lib/themes";
@@ -63,17 +63,6 @@ const PERIOD_COMPONENTS = new Set([
 ]);
 const METRIC_COMPONENTS = new Set(["top-repos", "repo-compare"]);
 const METRIC_ENDPOINTS = new Set(["/api/stats", "/api/repo", "/api/traffic"]);
-
-const LOCALE_LABELS: Record<string, string> = {
-  en: "English",
-  es: "Español",
-  fr: "Français",
-  de: "Deutsch",
-  pt: "Português",
-  hi: "हिन्दी",
-  ja: "日本語",
-  zh: "中文",
-};
 
 function useDebounced<T>(value: T, delay: number): T {
   const [debounced, setDebounced] = useState(value);
@@ -161,6 +150,8 @@ export function ComponentGenerator({
   const [width, setWidth] = useState("");
   const [height, setHeight] = useState("");
   const [metric, setMetric] = useState("auto");
+  const [year, setYear] = useState("");
+  const [targetUrl, setTargetUrl] = useState("");
 
   const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
   const [errorUrl, setErrorUrl] = useState<string | null>(null);
@@ -183,6 +174,8 @@ export function ComponentGenerator({
   const showsPeriod = PERIOD_COMPONENTS.has(component.id);
   const showsMetric = METRIC_COMPONENTS.has(component.id);
   const showsLayout = component.id === "overall-stats";
+  const showsYear = component.id === "year-review-card";
+  const showsTargetUrl = component.id === "qr-card";
   const showsMetrics =
     METRIC_ENDPOINTS.has(component.endpoint) && component.id !== "minimal-profile";
   const showsSize = !isBadge;
@@ -209,6 +202,11 @@ export function ComponentGenerator({
     if (showsLayout && layout !== "default") params.set("layout", layout);
     if (showsPeriod && period !== 30) params.set("period", String(period));
     if (showsMetric && metric !== "auto") params.set("metric", metric);
+    if (showsYear) {
+      const y = Number(year);
+      if (Number.isInteger(y) && y >= 2000 && y <= 2100) params.set("year", String(y));
+    }
+    if (showsTargetUrl && targetUrl.trim()) params.set("url", targetUrl.trim());
     if (isBadge && badgeLabel.trim()) params.set("label", badgeLabel.trim());
     if (!isBadge && title.trim()) params.set("title", title.trim());
 
@@ -247,6 +245,10 @@ export function ComponentGenerator({
     period,
     showsMetric,
     metric,
+    showsYear,
+    year,
+    showsTargetUrl,
+    targetUrl,
     isBadge,
     badgeLabel,
     title,
@@ -497,7 +499,7 @@ export function ComponentGenerator({
                   <SelectContent>
                     {LOCALES.map((item) => (
                       <SelectItem key={item} value={item}>
-                        {LOCALE_LABELS[item] ?? localeTag(item)}
+                        {LOCALE_LABELS[item]}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -517,7 +519,7 @@ export function ComponentGenerator({
                   <SelectContent>
                     {LOCALES.map((item) => (
                       <SelectItem key={item} value={item}>
-                        {LOCALE_LABELS[item] ?? localeTag(item)}
+                        {LOCALE_LABELS[item]}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -622,6 +624,42 @@ export function ComponentGenerator({
                   placeholder={component.name}
                   maxLength={80}
                 />
+              )}
+            </div>
+          )}
+
+          {(showsYear || showsTargetUrl) && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              {showsYear && (
+                <div className="space-y-1.5">
+                  <Label htmlFor={fieldId("year")}>Year</Label>
+                  <Input
+                    id={fieldId("year")}
+                    type="number"
+                    inputMode="numeric"
+                    min={2000}
+                    max={2100}
+                    value={year}
+                    onChange={(event) => setYear(event.target.value)}
+                    placeholder={String(new Date().getUTCFullYear())}
+                  />
+                </div>
+              )}
+              {showsTargetUrl && (
+                <div className="space-y-1.5 sm:col-span-2">
+                  <Label htmlFor={fieldId("targetUrl")}>QR target URL (optional)</Label>
+                  <Input
+                    id={fieldId("targetUrl")}
+                    type="url"
+                    value={targetUrl}
+                    onChange={(event) => setTargetUrl(event.target.value)}
+                    placeholder="https://github.com/owner/repo"
+                    maxLength={500}
+                  />
+                  <p className="text-[11px] text-slate-500">
+                    Leave empty to encode the GitHub profile or selected repository URL.
+                  </p>
+                </div>
               )}
             </div>
           )}

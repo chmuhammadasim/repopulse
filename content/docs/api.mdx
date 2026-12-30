@@ -22,6 +22,14 @@ All public endpoints use `GET`, run on the Node.js runtime, and accept the share
 | `/api/weekly` | 7-day recap vs previous 7 days |
 | `/api/impact` | Developer Impact Score |
 | `/api/profile` | Minimal profile card (same as `/api/stats?layout=minimal`) |
+| `/api/trending` | Trending repositories with 14-day sparklines |
+| `/api/most-cloned` | Most cloned repositories and 30-day share |
+| `/api/hidden-gems` | Low-star repositories with high traffic |
+| `/api/year-review` | Calendar-year review (`year=2026`) |
+| `/api/streak` | Current/longest daily traffic streaks |
+| `/api/discovery` | Transparent 0–100 repository discovery score |
+| `/api/qr` | Locally generated QR code card (`username`/`repo` or `url`) |
+| `/api/portfolio` | Portfolio card with top projects and languages |
 
 ### Request example
 
@@ -77,10 +85,19 @@ These routes require an Auth.js session cookie (GitHub OAuth sign-in) and verify
 
 | Method & path | Body | Description |
 | --- | --- | --- |
-| `GET /api/installations` | — | List the user's GitHub App installations and repository counts |
-| `DELETE /api/installations/:id` | — | Disconnect an installation (best-effort GitHub uninstall + local cascade delete) |
-| `POST /api/installations/:id/sync` | — | Run a manual sync for one installation (6 per minute per user) |
-| `PATCH /api/repositories/:id/privacy` | `{ "isPublic": true }` | Opt a public repository into or out of public README analytics |
+| `GET /api/installations` | — | List accessible GitHub App installations, roles and repository counts |
+| `DELETE /api/installations/:id` | — | Disconnect an installation (OWNER only; best-effort GitHub uninstall + local cascade delete) |
+| `POST /api/installations/:id/sync` | — | Run a manual sync for one installation (OWNER/ADMIN, 6 per minute per user) |
+| `GET /api/installations/:id/members` | — | List installation members, your role and `canManage` |
+| `POST /api/installations/:id/members` | `{ githubLogin, role }` | Add an existing RepoPulse user as VIEWER/ADMIN/OWNER (role rules apply) |
+| `PATCH /api/installations/:id/members/:memberId` | `{ role }` | Change a member's role; admins manage viewers only; last owner protected |
+| `DELETE /api/installations/:id/members/:memberId` | — | Remove a member; last owner protected |
+| `GET /api/installations/:id/queue` | — | Sync queue summary and dead-letter task list |
+| `POST /api/installations/:id/queue` | `{ action: "retry", repositoryId }` or `{ action: "retry-all" }` | Requeue dead-letter tasks (OWNER/ADMIN) |
+| `GET /api/api-keys` | — | List active API keys (never returns hashes or tokens) |
+| `POST /api/api-keys` | `{ name }` | Create a read-only bearer key; full token returned once |
+| `DELETE /api/api-keys/:id` | — | Revoke an API key immediately |
+| `PATCH /api/repositories/:id/privacy` | `{ "isPublic": true }` | Opt a public repository into or out of public README analytics (OWNER/ADMIN) |
 | `GET /api/export?days=30&repo=:id` | — | Download daily traffic as CSV |
 | `GET /api/card-configs` | — | List saved generator presets (up to 50) |
 | `POST /api/card-configs` | `{ name, endpoint, params }` | Save a generator preset |
@@ -92,11 +109,40 @@ These routes require an Auth.js session cookie (GitHub OAuth sign-in) and verify
 
 JSON error responses use `{ "error": "message" }` with statuses `400`, `401`, `403`, `404`, `409`, `413`, `415`, `429`, `500`, `503`. Mismatched request origins on mutating routes receive `403`.
 
+### Role capabilities
+
+Installation owners always have OWNER access. Additional members get one of:
+
+| Capability | VIEWER | ADMIN | OWNER |
+| --- | --- | --- | --- |
+| View dashboards, repo details, queue summary | yes | yes | yes |
+| Trigger sync / manage sync queue | – | yes | yes |
+| Toggle public analytics | – | yes | yes |
+| Add viewers, update/remove viewers | – | yes | yes |
+| Create/change/remove admins | – | – | yes |
+| Grant/change/remove owner roles | – | – | yes |
+| Disconnect installation | – | – | yes |
+
+The last owner of an installation cannot be removed or demoted (`409`). Owner changes and member edits are written to `AuditEvent`.
+
+## Public JSON API (v1)
+
+Create a key in Dashboard → Settings → API keys, then send it as `Authorization: Bearer rp_live_...`. Only a SHA-256 hash is stored; the token is shown once. Keys inherit the user's current read access, are rate limited to 120 requests per minute per key, and return `401` once revoked.
+
+| Method & path | Description |
+| --- | --- |
+| `GET /api/v1/me` | Account identity plus accessible installations and total repository count |
+| `GET /api/v1/installations` | Accessible installations with role, repository count and member count |
+| `GET /api/v1/repositories` | Accessible repositories with public metadata and lifetime traffic totals |
+| `GET /api/v1/analytics?repo=owner/name&days=30` | Repository metadata, lifetime/period totals, daily series, top referrers and popular paths (`days` 1–365) |
+
+Responses use `{ "data": ..., "meta": { "version": "v1", "generatedAt": ... } }` with `Cache-Control: no-store` and `X-RepoPulse-API: v1`. Errors use the standard `{ "error": "..." }` shape.
+
 ## Operational endpoints
 
 ### `GET|POST /api/cron/sync`
 
-Runs the global synchronization job. Protected by `CRON_SECRET`, supplied as either header:
+Runs the global synchronization job and then drains due per-repository queue tasks (up to `SYNC_QUEUE_BATCH`, default 25). Returns `report` for the installation sync and `queue` for the queue batch. Protected by `CRON_SECRET`, supplied as either header:
 
 ```http
 Authorization: Bearer $CRON_SECRET

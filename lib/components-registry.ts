@@ -13,7 +13,7 @@ export interface ComponentDef {
 }
 
 /**
- * The 20 embeddable components offered by RepoPulse. The generator and the
+ * The 28 embeddable components offered by RepoPulse. The generator and the
  * component gallery both read from this single registry.
  */
 export const COMPONENTS: ComponentDef[] = [
@@ -201,6 +201,78 @@ export const COMPONENTS: ComponentDef[] = [
     description: "Full statistics card with languages, top repository and impact score.",
     endpoint: "/api/stats",
     fixedParams: { layout: "detailed" },
+    category: "public",
+    requiresRepo: "none",
+    badge: "Guest + connected",
+  },
+  {
+    id: "trending-card",
+    name: "Trending repositories",
+    description: "Ranked repositories by recent view momentum with 14-day sparklines.",
+    endpoint: "/api/trending",
+    category: "public",
+    requiresRepo: "none",
+    badge: "Guest + connected",
+  },
+  {
+    id: "most-cloned-card",
+    name: "Most cloned",
+    description: "Repositories ranked by clones, unique cloners and last-30-day share.",
+    endpoint: "/api/most-cloned",
+    category: "connected",
+    requiresRepo: "optional",
+    badge: "Connected",
+  },
+  {
+    id: "hidden-gems-card",
+    name: "Hidden gems",
+    description: "Low-star repositories with outsized traffic from your connected history.",
+    endpoint: "/api/hidden-gems",
+    category: "connected",
+    requiresRepo: "optional",
+    badge: "Connected",
+  },
+  {
+    id: "year-review-card",
+    name: "Year in review",
+    description: "Twelve-month views, clones, best month, streak and top repository.",
+    endpoint: "/api/year-review",
+    category: "connected",
+    requiresRepo: "optional",
+    badge: "Connected",
+  },
+  {
+    id: "streak-card",
+    name: "Activity streak",
+    description: "Current and longest daily traffic streaks with a 14-day activity strip.",
+    endpoint: "/api/streak",
+    category: "connected",
+    requiresRepo: "optional",
+    badge: "Connected",
+  },
+  {
+    id: "discovery-card",
+    name: "Repository discovery score",
+    description: "Transparent 0-100 discovery score with signal breakdown for a repo or profile.",
+    endpoint: "/api/discovery",
+    category: "public",
+    requiresRepo: "optional",
+    badge: "Guest",
+  },
+  {
+    id: "qr-card",
+    name: "QR code card",
+    description: "Scannable profile or repository QR code with custom target URL support.",
+    endpoint: "/api/qr",
+    category: "public",
+    requiresRepo: "none",
+    badge: "Utility",
+  },
+  {
+    id: "portfolio-card",
+    name: "Portfolio card",
+    description: "Recruiter-friendly profile card with top projects, languages and traffic.",
+    endpoint: "/api/portfolio",
     category: "public",
     requiresRepo: "none",
     badge: "Guest + connected",

@@ -245,6 +245,27 @@ export function createCardParamsSchema(options: ParseOptions = {}) {
         .optional(),
     ),
     mode: selectParam(HEATMAP_MODES, "auto"),
+    year: z.preprocess((value) => {
+      if (value === undefined || value === "") return undefined;
+      if (typeof value === "string" && /^\d+$/.test(value.trim())) return Number(value);
+      return value;
+    }, z.number().int().min(2000).max(2100).optional()),
+    url: z.preprocess(
+      (value) => (value === undefined || value === "" ? undefined : value),
+      z
+        .string()
+        .trim()
+        .max(500)
+        .refine((value) => {
+          try {
+            const parsed = new URL(value);
+            return parsed.protocol === "http:" || parsed.protocol === "https:";
+          } catch {
+            return false;
+          }
+        }, "must be an http(s) URL")
+        .optional(),
+    ),
   });
 }
 

@@ -20,8 +20,8 @@ test.describe("landing page and generator", () => {
       .toBe(true);
     await expect(page.locator("#generator")).not.toContainText("Rendering live SVG from the API");
 
-    // Gallery lists all 20 components; themes list all 15.
-    await expect(page.locator("#components article")).toHaveCount(20);
+    // Gallery lists all 28 components; themes list all 15.
+    await expect(page.locator("#components article")).toHaveCount(28);
     await expect(page.locator("#themes a[href^='/generator?theme=']")).toHaveCount(15);
 
     // Footer states the open-source license.

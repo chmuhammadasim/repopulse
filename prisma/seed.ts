@@ -133,6 +133,12 @@ async function main() {
     update: { accountLogin: DEMO_LOGIN, userId: user.id, suspendedAt: null },
   });
 
+  await prisma.installationMember.upsert({
+    where: { installationId_userId: { installationId: installation.id, userId: user.id } },
+    create: { installationId: installation.id, userId: user.id, role: "OWNER" },
+    update: { role: "OWNER" },
+  });
+
   for (const demo of DEMO_REPOS) {
     const isPrivate = Boolean(demo.isPrivate);
     const repo = await prisma.repository.upsert({

@@ -15,7 +15,11 @@ components/               Landing page, generator, dashboard, docs, shadcn-style
 lib/
   github/                 REST client, GraphQL client, GitHub App auth, public data
   analytics/              Aggregation, snapshots, sync service, dashboard queries
-  svg/                    Escaping, themes, 20 renderers, notices, HTTP helpers
+  svg/                    Escaping, themes, RTL mirroring, 28 renderers, notices, HTTP helpers
+  analytics/              Collection, sanitized snapshots, dashboard queries, org summaries, queue, extras
+  access.ts               Installation RBAC capabilities and scoping helpers
+  archive/                Optional S3-compatible snapshot archival
+  api-keys.ts             Hashed per-user API key generation and authentication
   cache/                  In-memory + optional Upstash Redis cache
   security/               Rate limits, webhook signatures, same-origin, hashing
   params.ts               Zod query validation for every card parameter

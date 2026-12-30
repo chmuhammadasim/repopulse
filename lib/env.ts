@@ -34,7 +34,16 @@ export const envSchema = z.object({
   UPSTASH_REDIS_REST_TOKEN: optionalString,
   SYNC_MAX_REPOS_PER_RUN: optionalString,
   SYNC_CONCURRENCY: optionalString,
+  SYNC_MAX_ATTEMPTS: optionalString,
+  SYNC_QUEUE_BATCH: optionalString,
   GITHUB_REQUEST_TIMEOUT_MS: optionalString,
+  GITHUB_GRAPHQL_DISCOVERY: optionalString,
+  ARCHIVE_S3_ENDPOINT: optionalString,
+  ARCHIVE_S3_BUCKET: optionalString,
+  ARCHIVE_S3_REGION: optionalString,
+  ARCHIVE_S3_ACCESS_KEY_ID: optionalString,
+  ARCHIVE_S3_SECRET_ACCESS_KEY: optionalString,
+  ARCHIVE_S3_PREFIX: optionalString,
 });
 
 export type Env = z.infer<typeof envSchema>;
@@ -71,6 +80,20 @@ export function isGitHubAppConfigured(): boolean {
 
 export function isRedisConfigured(): boolean {
   return Boolean(read("UPSTASH_REDIS_REST_URL") && read("UPSTASH_REDIS_REST_TOKEN"));
+}
+
+export function isArchiveConfigured(): boolean {
+  return Boolean(
+    read("ARCHIVE_S3_ENDPOINT") &&
+    read("ARCHIVE_S3_BUCKET") &&
+    read("ARCHIVE_S3_ACCESS_KEY_ID") &&
+    read("ARCHIVE_S3_SECRET_ACCESS_KEY"),
+  );
+}
+
+export function isGraphQLDiscoveryEnabled(): boolean {
+  const value = read("GITHUB_GRAPHQL_DISCOVERY")?.toLowerCase();
+  return value === "1" || value === "true" || value === "on" || value === "yes";
 }
 
 export function getAppUrl(): string {
@@ -114,5 +137,23 @@ export const env = {
   },
   get CRON_SECRET() {
     return read("CRON_SECRET");
+  },
+  get ARCHIVE_S3_ENDPOINT() {
+    return read("ARCHIVE_S3_ENDPOINT");
+  },
+  get ARCHIVE_S3_BUCKET() {
+    return read("ARCHIVE_S3_BUCKET");
+  },
+  get ARCHIVE_S3_REGION() {
+    return read("ARCHIVE_S3_REGION") ?? "auto";
+  },
+  get ARCHIVE_S3_ACCESS_KEY_ID() {
+    return read("ARCHIVE_S3_ACCESS_KEY_ID");
+  },
+  get ARCHIVE_S3_SECRET_ACCESS_KEY() {
+    return read("ARCHIVE_S3_SECRET_ACCESS_KEY");
+  },
+  get ARCHIVE_S3_PREFIX() {
+    return read("ARCHIVE_S3_PREFIX") ?? "traffic";
   },
 };

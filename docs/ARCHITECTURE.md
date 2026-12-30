@@ -89,7 +89,7 @@ components/
 lib/
   github/                    REST client, GraphQL client, GitHub App auth, public data
   analytics/                 Aggregation, snapshots, sync service, dashboard queries, CSV
-  svg/                       XML escaping, themes, 20 SVG renderers, error cards
+  svg/                       XML escaping, themes, RTL mirroring support, 28 SVG renderers, error cards
   cache/                     In-memory LRU/TTL cache + optional Upstash Redis REST cache
   security/                  Rate limiting, webhook verification, CSRF/origin checks
   params.ts                  Zod validation for every card query parameter

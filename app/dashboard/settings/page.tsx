@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Download,
   ExternalLink,
+  KeyRound,
   Palette,
   Plug,
   Server,
@@ -16,8 +17,10 @@ import { Button } from "@/components/ui/button";
 import { SyncButton } from "@/components/dashboard/sync-button";
 import { DisconnectButton } from "@/components/dashboard/disconnect-button";
 import { PreferencesForm } from "@/components/dashboard/preferences-form";
+import { ApiKeysManager } from "@/components/dashboard/api-keys-manager";
 import { DeleteAccount } from "@/components/dashboard/delete-account";
 import { GitHubIcon } from "@/components/site/github-icon";
+import { can, installationAccessWhere, resolveRole } from "@/lib/access";
 import { getDashboardUser } from "@/lib/api-auth";
 import { getDb } from "@/lib/db";
 import { isGitHubAppConfigured } from "@/lib/env";
@@ -54,8 +57,11 @@ export default async function DashboardSettingsPage({
   const db = getDb();
   const [installations, preference] = await Promise.all([
     db.gitHubInstallation.findMany({
-      where: { userId: user.userId },
-      include: { _count: { select: { repositories: true } } },
+      where: installationAccessWhere(user.userId),
+      include: {
+        _count: { select: { repositories: true, members: true } },
+        members: { where: { userId: user.userId }, select: { role: true }, take: 1 },
+      },
       orderBy: { createdAt: "asc" },
     }),
     db.themePreference.findUnique({ where: { userId: user.userId } }),
@@ -149,41 +155,67 @@ export default async function DashboardSettingsPage({
           </div>
         ) : (
           <ul className="mt-5 space-y-3">
-            {installations.map((installation) => (
-              <li
-                key={installation.id}
-                className="rounded-xl border border-white/[0.08] bg-black/20 p-4"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0">
+            {installations.map((installation) => {
+              const role = resolveRole({
+                userId: installation.userId === user.userId ? user.userId : null,
+                memberRole: installation.members[0]?.role,
+              });
+              return (
+                <li
+                  key={installation.id}
+                  className="rounded-xl border border-white/[0.08] bg-black/20 p-4"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-semibold text-slate-100">
+                          {installation.accountLogin}
+                        </span>
+                        <Badge variant="secondary">{installation.accountType}</Badge>
+                        {installation.suspendedAt ? (
+                          <Badge variant="warning">Suspended on GitHub</Badge>
+                        ) : (
+                          <Badge variant="success">Active</Badge>
+                        )}
+                        {role && (
+                          <Badge
+                            variant={
+                              role === "OWNER"
+                                ? "warning"
+                                : role === "ADMIN"
+                                  ? "success"
+                                  : "outline"
+                            }
+                          >
+                            {role}
+                          </Badge>
+                        )}
+                      </div>
+                      <p className="mt-1.5 text-[11px] text-slate-500">
+                        Installation{" "}
+                        <span className="font-mono">{String(installation.installationId)}</span> ·{" "}
+                        {installation._count.repositories} repositories ·{" "}
+                        {installation._count.members} members · linked{" "}
+                        {formatDateTime(installation.createdAt)}
+                      </p>
+                    </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-semibold text-slate-100">
-                        {installation.accountLogin}
-                      </span>
-                      <Badge variant="secondary">{installation.accountType}</Badge>
-                      {installation.suspendedAt ? (
-                        <Badge variant="warning">Suspended on GitHub</Badge>
+                      {role && can(role, "sync") ? (
+                        <SyncButton installationId={installation.id} />
                       ) : (
-                        <Badge variant="success">Active</Badge>
+                        <span className="text-[11px] text-slate-500">Read-only access</span>
+                      )}
+                      {role && can(role, "disconnect") && (
+                        <DisconnectButton
+                          installationId={installation.id}
+                          accountLogin={installation.accountLogin}
+                        />
                       )}
                     </div>
-                    <p className="mt-1.5 text-[11px] text-slate-500">
-                      Installation{" "}
-                      <span className="font-mono">{String(installation.installationId)}</span> ·{" "}
-                      {installation._count.repositories} repositories · linked{" "}
-                      {formatDateTime(installation.createdAt)}
-                    </p>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <SyncButton installationId={installation.id} />
-                    <DisconnectButton
-                      installationId={installation.id}
-                      accountLogin={installation.accountLogin}
-                    />
-                  </div>
-                </div>
-              </li>
-            ))}
+                </li>
+              );
+            })}
           </ul>
         )}
 
@@ -209,6 +241,23 @@ export default async function DashboardSettingsPage({
           </div>
         </div>
         <PreferencesForm initialTheme={preference?.theme ?? "github-dark"} />
+      </section>
+
+      {/* API keys */}
+      <section className="card-surface rounded-2xl p-5">
+        <div className="mb-4 flex items-start gap-2.5">
+          <span className="mt-0.5 grid size-8 place-items-center rounded-lg border border-white/10 bg-white/[0.04] text-[#9ec2ff]">
+            <KeyRound className="size-4" />
+          </span>
+          <div>
+            <h2 className="text-sm font-semibold text-white">API keys</h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Read-only bearer tokens for the JSON API at <code className="font-mono">/api/v1</code>
+              . Only a hash is stored; the full key is shown once at creation.
+            </p>
+          </div>
+        </div>
+        <ApiKeysManager />
       </section>
 
       {/* Export */}

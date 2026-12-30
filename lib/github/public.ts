@@ -9,8 +9,9 @@ import type {
   PublicProfile,
   PublicRepoSummary,
   PublicUser,
+  RepoAnalytics,
 } from "@/lib/analytics/types";
-import { buildPublicProfile } from "@/lib/analytics/aggregate";
+import { buildDemoProfile, buildPublicProfile } from "@/lib/analytics/aggregate";
 
 const PROFILE_TTL_MS = 10 * 60 * 1000;
 const REPO_TTL_MS = 10 * 60 * 1000;
@@ -104,6 +105,25 @@ export async function getPublicProfile(username: string): Promise<PublicProfile>
     ]);
     return buildPublicProfile(user, repos);
   });
+}
+
+/**
+ * Resolve a public profile, falling back to the synthetic demo profile only
+ * when GitHub reports 404 and every connected snapshot is explicitly demo data.
+ */
+export async function getPublicProfileWithDemoFallback(
+  username: string,
+  analytics: RepoAnalytics[],
+): Promise<PublicProfile> {
+  try {
+    return await getPublicProfile(username);
+  } catch (error) {
+    const demoOnly = analytics.length > 0 && analytics.every((item) => item.snapshot.isDemo);
+    if (error instanceof GitHubNotFoundError && demoOnly) {
+      return buildDemoProfile(username, analytics);
+    }
+    throw error;
+  }
 }
 
 export async function getPublicRepo(owner: string, repo: string): Promise<PublicRepoSummary> {

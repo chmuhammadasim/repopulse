@@ -3,6 +3,7 @@ import { getDb } from "@/lib/db";
 import { addDays, isoDate } from "@/lib/format";
 import { computeGrowth, streakDays } from "@/lib/analytics/aggregate";
 import type { DailyPoint, GrowthResult, PathEntry, ReferrerEntry } from "@/lib/analytics/types";
+import { installationAccessWhere, resolveRole, type Role } from "@/lib/access";
 
 export const DASHBOARD_RANGES = [7, 30, 90, 365] as const;
 export type DashboardRange = (typeof DASHBOARD_RANGES)[number];
@@ -21,6 +22,8 @@ export interface DashboardInstallation {
   createdAt: string;
   repoCount: number;
   lastSyncedAt: string | null;
+  memberRole: Role;
+  memberCount: number;
 }
 
 export interface DashboardRepo {
@@ -201,11 +204,13 @@ type RepoScope = Awaited<ReturnType<typeof loadUserRepos>>["repos"][number];
 
 async function loadUserRepos(db: PrismaClient, userId: string) {
   const installations = await db.gitHubInstallation.findMany({
-    where: { userId },
+    where: installationAccessWhere(userId),
     include: {
       repositories: {
         orderBy: { name: "asc" },
       },
+      members: { where: { userId }, select: { role: true }, take: 1 },
+      _count: { select: { members: true } },
     },
     orderBy: { createdAt: "asc" },
   });
@@ -216,7 +221,7 @@ async function loadUserRepos(db: PrismaClient, userId: string) {
       accountLogin: installation.accountLogin,
     })),
   );
-  return { installations, repos };
+  return { installations, repos, userId };
 }
 
 async function loadTrafficContext(db: PrismaClient, repos: RepoScope[], days: number, today: Date) {
@@ -443,7 +448,7 @@ export async function getDashboardData(
   } satisfies DashboardData;
 
   const db = getDb();
-  const { installations, repos } = await loadUserRepos(db, userId);
+  const { installations, repos, userId: currentUserId } = await loadUserRepos(db, userId);
   if (installations.length === 0) return empty;
 
   const context = await loadTrafficContext(db, repos, days, today);
@@ -598,6 +603,12 @@ export async function getDashboardData(
         createdAt: installation.createdAt.toISOString(),
         repoCount: installationRepos.length,
         lastSyncedAt: latest ? new Date(latest).toISOString() : null,
+        memberRole:
+          resolveRole({
+            userId: installation.userId === currentUserId ? currentUserId : null,
+            memberRole: installation.members[0]?.role,
+          }) ?? "VIEWER",
+        memberCount: installation._count.members,
       };
     }),
     repos: context.repoRows,
